@@ -11,8 +11,11 @@ import (
 
 	"k8s.io/apimachinery/pkg/labels"
 
+	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
+
 	"github.com/giantswarm/kagent-extensions/internal/authn"
 	"github.com/giantswarm/kagent-extensions/internal/authz"
+	"github.com/giantswarm/kagent-extensions/internal/egress"
 )
 
 const (
@@ -38,6 +41,13 @@ type options struct {
 	namespaceSelector string
 	includeNamespaces stringList
 	decisionTTL       time.Duration
+
+	egressCredentials string
+
+	configPath   string
+	checkConfig  bool
+	logLevel     string
+	chartRelease string
 
 	allowVersionSkew bool
 }
@@ -72,7 +82,12 @@ func parseOptions(flags *flag.FlagSet, arguments []string) (options, error) {
 	flags.StringVar(&o.namespaceSelector, "namespace-selector", "", "Label selector of the Namespaces a collection read ranges over when WATCH_NAMESPACES is empty.")
 	flags.Var(&o.includeNamespaces, "include-namespace", "Namespace a collection read ranges over beside the selected ones; repeat or separate with commas.")
 	flags.DurationVar(&o.decisionTTL, "authorization-decision-ttl", authz.DefaultDecisionTTL, "How long a review's answer is reused.")
-	flags.BoolVar(&o.allowVersionSkew, "allow-version-skew", false, "Run under a kagent chart of another release than the fork release the binary is built on (IMAGE_TAG).")
+	flags.StringVar(&o.egressCredentials, "egress-credentials", "", `Credentials the egress gateway adds to origins an actor's policy already grants, as a JSON list of {"origin": https URL, "pathPrefix", "header" (default Authorization), "prefix", "uri": ate-secret://<provider>/<path>}.`)
+	flags.StringVar(&o.configPath, "config", "/etc/kagent/controller.yaml", "The kagent chart's controller configuration file.")
+	flags.BoolVar(&o.checkConfig, "check-config", false, "Validate the configuration, the files it names and this binary's flags, then exit.")
+	flags.StringVar(&o.logLevel, "log-level", "", "Override the configured logging level.")
+	flags.StringVar(&o.chartRelease, "chart-release", "", "Release of the kagent chart the controller runs under; it must be the fork release the binary is built on.")
+	flags.BoolVar(&o.allowVersionSkew, "allow-version-skew", false, "Run under a kagent chart of another release than the fork release the binary is built on (--chart-release).")
 	if err := setFromEnvironment(flags, os.LookupEnv); err != nil {
 		return options{}, err
 	}
@@ -159,4 +174,17 @@ func (o options) authorizerConfig(watchNamespaces []string) (authz.Config, error
 		Namespaces: watchNamespaces, NamespaceSelector: selector,
 		IncludedNamespaces: o.includeNamespaces, DecisionTTL: o.decisionTTL,
 	}, nil
+}
+
+// egressPolicyCompilers are the controller's egress policy compilers: the
+// credentials of --egress-credentials, or none without them.
+func (o options) egressPolicyCompilers() ([]egresspolicy.Compiler, error) {
+	if o.egressCredentials == "" {
+		return nil, nil
+	}
+	credentials, err := egress.Parse(o.egressCredentials)
+	if err != nil {
+		return nil, fmt.Errorf("--egress-credentials: %w", err)
+	}
+	return []egresspolicy.Compiler{credentials}, nil
 }

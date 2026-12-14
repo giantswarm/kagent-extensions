@@ -230,11 +230,10 @@ func TestAuthenticatePerson(t *testing.T) {
 
 	person, ok := session.(*Session)
 	require.True(t, ok, "a person's token yields a Session, got %T", session)
-	require.Equal(t, aliceEmail, person.Principal().User.ID)
-	require.Equal(t, []string{orgGroup, adminsGroup}, person.Principal().User.Groups)
-	require.Empty(t, person.Principal().Agent.ID)
+	require.Equal(t, aliceEmail, person.Principal().ID, "records stay keyed on the raw user ID, as a 1.x controller stored them")
+	require.Equal(t, aliceEmail, person.Principal().ReportingUsername)
+	require.Nil(t, person.Principal().RuntimeBinding)
 	require.Equal(t, aliceEmail, person.Principal().Claims[emailClaim])
-	require.False(t, person.Principal().User.Kubernetes)
 	user, groups, err := person.ReviewedAs()
 	require.NoError(t, err)
 	require.Equal(t, aliceEmail, user)
@@ -250,8 +249,7 @@ func TestAuthenticatePersonReviewedUnderThePrefixes(t *testing.T) {
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, issuer.personClaims())), nil)
 	require.NoError(t, err)
-	require.Equal(t, aliceEmail, session.Principal().User.ID, "the principal keeps the unprefixed user ID")
-	require.Equal(t, []string{orgGroup, adminsGroup}, session.Principal().User.Groups)
+	require.Equal(t, aliceEmail, session.Principal().ID, "the principal keeps the unprefixed user ID")
 	user, groups, err := session.(*Session).ReviewedAs()
 	require.NoError(t, err)
 	require.Equal(t, "oidc:alice@example.com", user)
@@ -321,7 +319,9 @@ func TestAuthenticatePersonWithoutGroupsClaim(t *testing.T) {
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, issuer.personClaims())), nil)
 	require.NoError(t, err)
-	require.Empty(t, session.Principal().User.Groups)
+	_, groups, err := session.(*Session).ReviewedAs()
+	require.NoError(t, err)
+	require.Equal(t, []string{authenticatedGroup}, groups)
 }
 
 func TestAuthenticateRefusesPeople(t *testing.T) {
@@ -421,7 +421,9 @@ func TestAuthenticateReadsAGroupsClaimString(t *testing.T) {
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
 	require.NoError(t, err)
-	require.Equal(t, []string{adminsGroup}, session.Principal().User.Groups)
+	_, groups, err := session.(*Session).ReviewedAs()
+	require.NoError(t, err)
+	require.Equal(t, []string{adminsGroup, authenticatedGroup}, groups)
 }
 
 func TestAuthenticatePersonWhileTheIssuerIsDown(t *testing.T) {
@@ -441,7 +443,7 @@ func TestAuthenticatePersonWhileTheIssuerIsDown(t *testing.T) {
 	now.advance(rediscoverAfter)
 	session, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
 	require.NoError(t, err)
-	require.Equal(t, aliceEmail, session.Principal().User.ID)
+	require.Equal(t, aliceEmail, session.Principal().ID)
 }
 
 func TestAuthenticatePersonWithAnInClusterKeySet(t *testing.T) {
@@ -458,7 +460,7 @@ func TestAuthenticatePersonWithAnInClusterKeySet(t *testing.T) {
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
 	require.NoError(t, err)
-	require.Equal(t, aliceEmail, session.Principal().User.ID)
+	require.Equal(t, aliceEmail, session.Principal().ID)
 }
 
 func TestAuthenticateMachine(t *testing.T) {
@@ -473,9 +475,8 @@ func TestAuthenticateMachine(t *testing.T) {
 		require.NoError(t, err)
 		machine, ok := session.(*Session)
 		require.True(t, ok, "an admitted ServiceAccount yields a Session, got %T", session)
-		require.Equal(t, workspaceUser, machine.Principal().User.ID)
-		require.True(t, machine.Principal().User.Kubernetes)
-		require.Contains(t, machine.Principal().User.Groups, "system:serviceaccounts:agent-platform")
+		require.Equal(t, workspaceUser, machine.Principal().ID)
+		require.Empty(t, machine.Principal().ReportingUsername, "a machine is not a person to report")
 		require.Equal(t, []string{machineAudience}, reviews.last.Spec.Audiences)
 		// Reviewed under the names the API server gave it, with no prefix.
 		user, groups, err := machine.ReviewedAs()
@@ -599,32 +600,37 @@ func TestAuthenticateSessionReader(t *testing.T) {
 	reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(readerUser, machineAudience)}}
 	authenticator := newAuthenticator(t, issuer, reviews, nil)
 
-	_, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
-	require.ErrorIs(t, err, auth.ErrSessionReaderRefused)
-
-	session, err := authenticator.Authenticate(auth.AdmitSessionReader(t.Context()), bearer(token), nil)
+	session, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
 	require.NoError(t, err)
-	require.Equal(t, auth.SessionReaderSession{P: auth.Principal{User: auth.User{ID: readerUser, Groups: reviews.answers[token].User.Groups, Kubernetes: true}}}, session)
+	reader, ok := session.(auth.SessionReaderSession)
+	require.True(t, ok, "the session reader yields an auth.SessionReaderSession, got %T", session)
+	require.Equal(t, readerUser, reader.P.ID)
+	user, groups := ReaderSubject(reader.P)
+	require.Equal(t, readerUser, user)
+	require.Equal(t, reviews.answers[token].User.Groups, groups)
 }
 
 func TestUpstreamAuth(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, nil)
-	person := &Session{principal: auth.Principal{User: auth.User{ID: aliceEmail}}, authHeader: "Bearer person"}
-	machine := &Session{principal: auth.Principal{User: auth.User{ID: workspaceUser}}, authHeader: "Bearer machine"}
+	person := &Session{principal: auth.Principal{ID: aliceEmail}}
+	machine := &Session{principal: auth.Principal{ID: workspaceUser}}
 
 	for _, test := range []struct {
-		session            auth.Session
-		authHeader, userID string
+		session auth.Session
+		userID  string
 	}{
-		{session: person, authHeader: "Bearer person", userID: aliceEmail},
-		{session: machine, authHeader: "Bearer machine", userID: workspaceUser},
-		{session: auth.SessionReaderSession{P: auth.Principal{User: auth.User{ID: readerUser}}}},
+		{session: person, userID: aliceEmail},
+		{session: machine, userID: workspaceUser},
+		{session: auth.SessionReaderSession{P: ReaderPrincipal(readerUser, nil)}},
 		{session: auth.ControlPlaneSession{}},
 	} {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://runtime", nil)
-		require.NoError(t, authenticator.UpstreamAuth(request, test.session, auth.Principal{}))
-		require.Equal(t, test.authHeader, request.Header.Get("Authorization"), "%T", test.session)
+		// Whatever the request carried, the caller's token never travels on.
+		request.Header.Set("Authorization", "Bearer caller")
+		request.Header.Set("X-User-Id", "mallory@example.com")
+		require.NoError(t, authenticator.UpstreamAuth(request, test.session, "session-1"))
+		require.Empty(t, request.Header.Get("Authorization"), "%T", test.session)
 		require.Equal(t, test.userID, request.Header.Get("X-User-Id"), "%T", test.session)
 	}
 }

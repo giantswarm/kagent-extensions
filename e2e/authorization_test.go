@@ -19,7 +19,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	apiv1alpha1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -94,18 +94,20 @@ func TestAuthorization(t *testing.T) {
 		"KAGENT_EXTENSIONS_MACHINE_CALLER":   env.namespace + "/" + machineAccount + "," + env.namespace + "/" + deleterAccount,
 		"KAGENT_EXTENSIONS_SESSION_READER":   env.namespace + "/" + readerAccount,
 		"KAGENT_EXTENSIONS_MACHINE_AUDIENCE": machineAudience,
+		// The cluster runs the chart of the release the binary is built on.
+		"KAGENT_EXTENSIONS_CHART_RELEASE": forkRelease(t),
 		// The authenticator names why it refused a caller at debug level.
-		"KAGENT_LOG_LEVEL": "debug",
+		"KAGENT_EXTENSIONS_LOG_LEVEL": "debug",
 	})
 	conn := env.controllerConn(t)
-	harnesses := apiv1alpha1.NewHarnessServiceClient(conn)
-	sessions := apiv1alpha1.NewSessionServiceClient(conn)
-	agent := &apiv1alpha1.ResourceReference{Namespace: env.tenant, Name: absentAgent}
+	harnesses := apiv1.NewHarnessServiceClient(conn)
+	sessions := apiv1.NewSessionServiceClient(conn)
+	agent := &apiv1.ResourceReference{Namespace: env.tenant, Name: absentAgent}
 
 	roster := func(t require.TestingT, ctx context.Context) []string {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		response, err := harnesses.ListHarnesses(ctx, &apiv1alpha1.ListHarnessesRequest{Namespace: env.namespace})
+		response, err := harnesses.ListHarnesses(ctx, &apiv1.ListHarnessesRequest{Namespace: env.namespace})
 		require.NoError(t, err, "an empty roster is an answer, not a refusal")
 		var names []string
 		for _, harness := range response.GetHarnesses() {
@@ -116,7 +118,7 @@ func TestAuthorization(t *testing.T) {
 	createSession := func(ctx context.Context) codes.Code {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		_, err := sessions.CreateSession(ctx, &apiv1alpha1.CreateSessionRequest{Agent: agent, RequestId: uuid.NewString()})
+		_, err := sessions.CreateSession(ctx, &apiv1.CreateSessionRequest{Agent: agent, RequestId: uuid.NewString()})
 		return status.Code(err)
 	}
 	person := func(email string, groups ...string) context.Context {
@@ -126,7 +128,7 @@ func TestAuthorization(t *testing.T) {
 
 	t.Run("identity headers alone are refused", func(t *testing.T) {
 		ctx := metadata.AppendToOutgoingContext(t.Context(), "x-user-id", boundUser, "x-user-groups", "system:masters", "x-agent-name", "kagent/any")
-		_, err := harnesses.ListHarnesses(ctx, &apiv1alpha1.ListHarnessesRequest{Namespace: env.namespace})
+		_, err := harnesses.ListHarnesses(ctx, &apiv1.ListHarnessesRequest{Namespace: env.namespace})
 		require.Equal(t, codes.Unauthenticated, status.Code(err), "ListHarnesses() error = %v", err)
 	})
 
@@ -169,7 +171,7 @@ func TestAuthorization(t *testing.T) {
 			"expired":          signer.sign(t, with(signer.personClaims(boundUser), "exp", time.Now().Add(-time.Hour).Unix())),
 			"unsigned":         unsigned(t, signer.personClaims(boundUser)),
 		} {
-			_, err := harnesses.ListHarnesses(withBearer(t.Context(), token), &apiv1alpha1.ListHarnessesRequest{Namespace: env.namespace})
+			_, err := harnesses.ListHarnesses(withBearer(t.Context(), token), &apiv1.ListHarnessesRequest{Namespace: env.namespace})
 			require.Equal(t, codes.Unauthenticated, status.Code(err), "%s: ListHarnesses() error = %v", name, err)
 		}
 	})
@@ -178,7 +180,7 @@ func TestAuthorization(t *testing.T) {
 		allCreators := func(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
-			_, err := sessions.ListSessions(ctx, &apiv1alpha1.ListSessionsRequest{AllCreators: true})
+			_, err := sessions.ListSessions(ctx, &apiv1.ListSessionsRequest{AllCreators: true})
 			return err
 		}
 		require.NoError(t, allCreators(withBearer(t.Context(), env.serviceAccountToken(t, machineAccount, machineAudience))))
@@ -189,11 +191,11 @@ func TestAuthorization(t *testing.T) {
 
 	t.Run("the session reader", func(t *testing.T) {
 		ctx := withBearer(t.Context(), env.serviceAccountToken(t, readerAccount, machineAudience))
-		_, err := sessions.GetSession(ctx, &apiv1alpha1.GetSessionRequest{SessionId: uuid.NewString()})
+		_, err := sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: uuid.NewString()})
 		require.Equal(t, codes.NotFound, status.Code(err), "GetSession() of an unknown Session is admitted and not found, got %v", err)
-		_, err = sessions.ListSessions(ctx, &apiv1alpha1.ListSessionsRequest{})
+		_, err = sessions.ListSessions(ctx, &apiv1.ListSessionsRequest{})
 		require.Equal(t, codes.PermissionDenied, status.Code(err), "ListSessions() error = %v", err)
-		_, err = harnesses.ListHarnesses(ctx, &apiv1alpha1.ListHarnessesRequest{Namespace: env.namespace})
+		_, err = harnesses.ListHarnesses(ctx, &apiv1.ListHarnessesRequest{Namespace: env.namespace})
 		require.Equal(t, codes.PermissionDenied, status.Code(err), "ListHarnesses() error = %v", err)
 	})
 
@@ -209,7 +211,7 @@ func TestAuthorization(t *testing.T) {
 		exists := func(id string) codes.Code {
 			ctx, cancel := context.WithTimeout(creator, time.Minute)
 			defer cancel()
-			_, err := sessions.GetSession(ctx, &apiv1alpha1.GetSessionRequest{SessionId: id})
+			_, err := sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: id})
 			return status.Code(err)
 		}
 		// Every Session of this run carries the run's marker as its name.
@@ -249,12 +251,12 @@ func TestAuthorization(t *testing.T) {
 
 // startSession starts a Session named marker on the Agent of agentEnv as the
 // person email. deleteSessionsAtEnd removes it.
-func (e *environment) startSession(t *testing.T, sessions apiv1alpha1.SessionServiceClient, signer *tokenSigner, email, marker string) string {
+func (e *environment) startSession(t *testing.T, sessions apiv1.SessionServiceClient, signer *tokenSigner, email, marker string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(withBearer(t.Context(), signer.sign(t, signer.personClaims(email))), 4*time.Minute)
 	defer cancel()
-	request := &apiv1alpha1.CreateSessionRequest{Agent: e.agent, RequestId: uuid.NewString(), Name: marker}
-	var created *apiv1alpha1.CreateSessionResponse
+	request := &apiv1.CreateSessionRequest{Agent: e.agent, RequestId: uuid.NewString(), Name: marker}
+	var created *apiv1.CreateSessionResponse
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
 		var err error
 		created, err = sessions.CreateSession(ctx, request)
@@ -273,15 +275,15 @@ func (e *environment) startSession(t *testing.T, sessions apiv1alpha1.SessionSer
 // person email on the Agent of agentEnv that is named marker: a Session the
 // test deleted already is not listed, and one whose create did not complete
 // is.
-func (e *environment) deleteSessionsAtEnd(t *testing.T, sessions apiv1alpha1.SessionServiceClient, signer *tokenSigner, email, marker string) {
+func (e *environment) deleteSessionsAtEnd(t *testing.T, sessions apiv1.SessionServiceClient, signer *tokenSigner, email, marker string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(withBearer(context.Background(), signer.sign(t, signer.personClaims(email))), 5*time.Minute)
 		defer cancel()
-		page := &apiv1alpha1.PageRequest{}
+		page := &apiv1.PageRequest{}
 		var ids []string
 		for {
-			response, err := sessions.ListSessions(ctx, &apiv1alpha1.ListSessionsRequest{Agent: e.agent, Page: page})
+			response, err := sessions.ListSessions(ctx, &apiv1.ListSessionsRequest{Agent: e.agent, Page: page})
 			if err != nil {
 				t.Errorf("list the Sessions of %s to delete them: %v", email, err)
 				return
@@ -295,7 +297,7 @@ func (e *environment) deleteSessionsAtEnd(t *testing.T, sessions apiv1alpha1.Ses
 			if next == "" {
 				break
 			}
-			page = &apiv1alpha1.PageRequest{PageToken: next}
+			page = &apiv1.PageRequest{PageToken: next}
 		}
 		for _, id := range ids {
 			if err := deleteSession(ctx, sessions, id); err != nil && status.Code(err) != codes.NotFound {
@@ -308,11 +310,11 @@ func (e *environment) deleteSessionsAtEnd(t *testing.T, sessions apiv1alpha1.Ses
 // deleteSession deletes the Session id once no lifecycle work owns it: it
 // retries FailedPrecondition (a start or a suspend in flight) and Aborted (a
 // concurrent change) for up to a minute and returns any other answer.
-func deleteSession(ctx context.Context, sessions apiv1alpha1.SessionServiceClient, id string) error {
+func deleteSession(ctx context.Context, sessions apiv1.SessionServiceClient, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for {
-		_, err := sessions.DeleteSession(ctx, &apiv1alpha1.DeleteSessionRequest{SessionId: id})
+		_, err := sessions.DeleteSession(ctx, &apiv1.DeleteSessionRequest{SessionId: id})
 		if code := status.Code(err); code != codes.FailedPrecondition && code != codes.Aborted {
 			return err
 		}
@@ -325,14 +327,14 @@ func deleteSession(ctx context.Context, sessions apiv1alpha1.SessionServiceClien
 }
 
 // allCreatorsSessions is the IDs of every creator's Sessions on agent.
-func allCreatorsSessions(t *testing.T, ctx context.Context, sessions apiv1alpha1.SessionServiceClient, agent *apiv1alpha1.ResourceReference) []string {
+func allCreatorsSessions(t *testing.T, ctx context.Context, sessions apiv1.SessionServiceClient, agent *apiv1.ResourceReference) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var ids []string
-	page := &apiv1alpha1.PageRequest{}
+	page := &apiv1.PageRequest{}
 	for {
-		response, err := sessions.ListSessions(ctx, &apiv1alpha1.ListSessionsRequest{AllCreators: true, Agent: agent, Page: page})
+		response, err := sessions.ListSessions(ctx, &apiv1.ListSessionsRequest{AllCreators: true, Agent: agent, Page: page})
 		require.NoError(t, err)
 		for _, session := range response.GetSessions() {
 			ids = append(ids, session.GetId())
@@ -341,7 +343,7 @@ func allCreatorsSessions(t *testing.T, ctx context.Context, sessions apiv1alpha1
 		if next == "" {
 			return ids
 		}
-		page = &apiv1alpha1.PageRequest{PageToken: next}
+		page = &apiv1.PageRequest{PageToken: next}
 	}
 }
 

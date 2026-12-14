@@ -7,12 +7,13 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	apiv1alpha1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -74,7 +75,7 @@ type environment struct {
 	controllerServiceAccount string
 	image                    string
 	// agent is the Agent of agentEnv, nil without it.
-	agent *apiv1alpha1.ResourceReference
+	agent *apiv1.ResourceReference
 }
 
 func newEnvironment(t *testing.T) *environment {
@@ -106,7 +107,7 @@ func newEnvironment(t *testing.T) *environment {
 }
 
 // agentOf is the Agent agentEnv names, nil when it is not set.
-func agentOf(t *testing.T) *apiv1alpha1.ResourceReference {
+func agentOf(t *testing.T) *apiv1.ResourceReference {
 	t.Helper()
 	value := os.Getenv(agentEnv)
 	if value == "" {
@@ -114,7 +115,7 @@ func agentOf(t *testing.T) *apiv1alpha1.ResourceReference {
 	}
 	namespace, name, ok := strings.Cut(value, "/")
 	require.True(t, ok && namespace != "" && name != "", "%s=%q is not <namespace>/<name>", agentEnv, value)
-	return &apiv1alpha1.ResourceReference{Namespace: namespace, Name: name}
+	return &apiv1.ResourceReference{Namespace: namespace, Name: name}
 }
 
 func issuerImage() string {
@@ -365,4 +366,15 @@ func (e *environment) controllerConn(t *testing.T) *grpc.ClientConn {
 	require.NoError(t, err, "the controller API is not reachable")
 	require.Equal(t, healthv1.HealthCheckResponse_SERVING, response.GetStatus())
 	return conn
+}
+
+// forkRelease is the fork release the binary is built on, the first field of
+// the repository's FORK_VERSION.
+func forkRelease(t *testing.T) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("..", "FORK_VERSION"))
+	require.NoError(t, err)
+	fields := strings.Fields(string(content))
+	require.NotEmpty(t, fields, "FORK_VERSION is empty")
+	return strings.TrimPrefix(fields[0], "v")
 }

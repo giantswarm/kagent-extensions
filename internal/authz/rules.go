@@ -5,6 +5,7 @@ import (
 
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -40,15 +41,18 @@ type rule struct {
 // rules are the resource types the controller's services authorize, by the
 // Resource.Type they name. A type missing here is refused on every call.
 var rules = map[string]rule{
-	"Agent":           {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "agents"}},
-	"AgentTemplate":   {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "agenttemplates"}},
-	"Harness":         {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "harnesses"}},
-	"ModelConfig":     {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "modelconfigs"}},
-	"SandboxTemplate": {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "sandboxtemplates"}},
+	"Agent":               {object: kagentResource("agents")},
+	"AgentTemplate":       {object: kagentResource("agenttemplates")},
+	"Harness":             {object: kagentResource("harnesses")},
+	"ModelConfig":         {object: kagentResource("modelconfigs")},
+	"ModelProviderConfig": {object: kagentResource("modelproviderconfigs")},
+	"SandboxTemplate":     {object: kagentResource("sandboxtemplates")},
+	"EgressPolicy":        {object: kagentResource("egresspolicies")},
 	// The tool service lists MCPServers beside RemoteMCPServers; a tool server
 	// is reviewed as the kagent-owned kind.
-	"ToolServer":     {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "remotemcpservers"}},
+	"ToolServer":     {object: kagentResource("remotemcpservers")},
 	"PromptTemplate": {object: schema.GroupResource{Group: corev1.GroupName, Resource: "configmaps"}},
+	"WorkerPool":     {object: workerPoolsResource},
 
 	// A new Session is created in its Agent's namespace; once it exists, a
 	// write on it (a turn, a checkpoint, a delete) stays with the owner or
@@ -59,14 +63,26 @@ var rules = map[string]rule{
 	// caller did not create as a cluster-wide delete. A person is normally
 	// granted neither.
 	"SessionAllCreators": {clusterWide: sessionsResource},
+	// The Namespace roster names every tenant, so it is read as a
+	// cluster-wide list of Namespaces.
+	"SystemNamespaces": {clusterWide: schema.GroupResource{Group: corev1.GroupName, Resource: "namespaces"}},
+	// The Substrate summary spans every atespace, so it is read as a
+	// cluster-wide list of WorkerPools; its families are scoped again after.
+	"SystemSummary": {clusterWide: workerPoolsResource},
 
+	// The services return only the caller's own rows: a person's memories
+	// are keyed by their user ID.
 	"Checkpoint":   {},
 	"ScheduledRun": {},
 	"Sandbox":      {},
-	// Reads that name no Kubernetes object: the tool server types and the
-	// Substrate inventory.
-	"ToolServerType": {},
-	"Substrate":      {},
+	"Memory":       {},
+}
+
+// workerPoolsResource is Substrate's WorkerPool.
+var workerPoolsResource = schema.GroupResource{Group: atev1.GroupVersion.Group, Resource: "workerpools"}
+
+func kagentResource(resource string) schema.GroupResource {
+	return schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: resource}
 }
 
 // review is what one SubjectAccessReview asks.

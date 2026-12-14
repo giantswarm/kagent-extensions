@@ -29,7 +29,35 @@ env:
   E2E_IMAGE: kagent-extensions:e2e
 
 jobs:
+  release:
+    # The suite installs the published release FORK_VERSION names. While
+    # FORK_VERSION names a fork commit no release is tagged on yet (a
+    # candidate of the next line), the suite is skipped with a notice; it runs
+    # once that release is tagged.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tagged: ${{ steps.tag.outputs.tagged }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look up the release tag
+        id: tag
+        shell: bash
+        run: |
+          read -r release _ < FORK_VERSION
+          if git ls-remote --exit-code --tags https://github.com/giantswarm/kagent-upstream "refs/tags/v${release#v}" >/dev/null; then
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::FORK_VERSION names release ${release#v}, which is not tagged in giantswarm/kagent-upstream yet; the E2E suite runs once it is"
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
   authorization:
+    needs: release
+    if: needs.release.outputs.tagged == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
