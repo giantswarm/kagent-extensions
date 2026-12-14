@@ -99,10 +99,12 @@ func New(credentials []Credential) (*CredentialCompiler, error) {
 // Compile adds each credential's header to the HTTPS rule that grants exactly
 // its origin. An origin the policy does not grant gets nothing, and a header
 // the rule already replaces for the same path prefix is kept as it is: the
-// Agent's own credential wins. It binds no tokenPassthrough target
-// (Input.GatewayTargets): with any compiler registered, kagent refuses a
-// policy that leaves one unbound, and this controller forwards no caller token
-// to bind.
+// Agent's own credential wins; a path-scoped entry is still added beside an
+// origin-wide one, and the gateway applies the longest matching path prefix
+// first. With any compiler registered, kagent refuses a policy that leaves a
+// tokenPassthrough target (Input.GatewayTargets) without an origin-wide header
+// for its origin and header: an entry without a path prefix binds it, a
+// path-scoped one does not.
 func (c *CredentialCompiler) Compile(_ context.Context, _ egresspolicy.Input, policy *ateapipb.EgressPolicy) error {
 	for i, credential := range c.credentials {
 		rule := grantingRule(policy, c.hosts[i])

@@ -1,7 +1,7 @@
-# Git and gh as the person
+# Egress credentials: git, gh and ChatGPT as the person
 
-A workspace Session runs `git` and `gh` against a forge as the person who
-started it. The sandbox holds only placeholders (a git credential helper and a
+A workspace Session runs `git` and `gh` against a forge, and a codex Agent
+calls ChatGPT, as the person who started it. The sandbox holds only placeholders (a git credential helper and a
 `GH_TOKEN` that are not real tokens). The egress gateway replaces the
 `Authorization` header of each request to the forge with the person's token,
 which it fetches from muster's credential provider. The token never enters the
@@ -26,12 +26,16 @@ this binary's entry is skipped.
 ## Configuration
 
 `--egress-credentials` (`KAGENT_EXTENSIONS_EGRESS_CREDENTIALS`) is a JSON list.
-The field names are upstream's (`egress.Credential`, `EgressAuthentication`):
+The field names are kagent's `egress.Credential`. `pathPrefix` exists on this
+line only: kagent v1.0.1 has no path scope, and the fork carries it
+(`feat(egress): compile path-scoped credential replacements`) on Substrate's
+`HttpRuleEffects.path_header_replacements`, whose upstream exit is
+agent-substrate/substrate#2541.
 
 | Field | | |
 |---|---|---|
 | `origin` | required | an exact HTTPS origin with a DNS host: `https://api.github.com`, port 443 unless given |
-| `pathPrefix` | optional | limits the header to request paths under it, such as `/api/` |
+| `pathPrefix` | optional | limits the header to request paths under it, such as `/api/`; for each header the gateway applies the longest matching prefix before the origin-wide header |
 | `header` | `Authorization` | compared case-insensitively |
 | `prefix` | empty | put before the fetched value verbatim, such as `"Bearer "` |
 | `uri` | required | `ate-secret://<provider>/<path>`, the credential the gateway fetches |
@@ -52,9 +56,24 @@ already encoded for Basic, and `.../api` with the bare token:
   {"origin": "https://github.com", "prefix": "Basic ", "uri": "ate-secret://muster.giantswarm.io/github/git"},
   {"origin": "https://api.github.com", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/github/api"},
   {"origin": "https://gitlab.example.com", "prefix": "Basic ", "uri": "ate-secret://muster.giantswarm.io/gitlab/git"},
-  {"origin": "https://gitlab.example.com", "pathPrefix": "/api/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/gitlab/api"}
+  {"origin": "https://gitlab.example.com", "pathPrefix": "/api/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/gitlab/api"},
+  {"origin": "https://chatgpt.com", "pathPrefix": "/backend-api/codex/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/chatgpt/api"}
 ]
 ```
+
+The path scopes have two users. GitLab serves git (Basic) and its API (Bearer)
+on one origin. ChatGPT's account-wide login must reach only the Codex backend
+(`/backend-api/codex/`) and not the rest of chatgpt.com. A codex ChatGPT
+ModelConfig sets `actorJwt`, so kagent compiles an origin-wide Actor JWT header
+for chatgpt.com, and the person's login is added under the path prefix, which
+takes precedence there.
+
+A `tokenPassthrough` target (RemoteMCPServer, ModelConfig, ModelProviderConfig)
+must end with an origin-wide header once any compiler is registered, or kagent
+refuses the actor's policy. An entry without `pathPrefix` for the target's
+origin and header binds it to the URI; a path-scoped entry does not. This
+controller forwards no caller token, so a target no entry binds has nothing to
+pass through.
 
 The installation also needs, outside this binary:
 
@@ -70,8 +89,7 @@ The installation also needs, outside this binary:
 The compiler input (`egresspolicy.Input`) carries the atespace, which is the
 Agent's namespace, and not the Session. So the header rule applies to every
 Session of every Agent in that namespace that selects the forge EgressPolicy,
-whether or not the Session was started with forge access. On the 1.x line the
-rule was compiled per Session from its admission grant.
+whether or not the Session was started with forge access.
 
 What stays per person is the token: muster answers only for an Actor that
 agent-manager bound as a person, only with that person's grant, and only for a
@@ -84,22 +102,24 @@ muster's refusal, never another person's token.
 |---|---|
 | RFC 6750 (Bearer) | forge API calls: `Authorization: Bearer <token>` |
 | RFC 7617 (Basic) | git over HTTPS, with the token as password, as the forges document it |
-| OAuth 2.1 | the forge access token and its refresh token stay in muster; the client (the sandbox) never holds them |
-| RFC 9700 §2.3 (audience-restricted access tokens) | the caller's token is issued for the controller; `UpstreamAuth` does not forward it to a runtime, which gets the user ID in kagent's `X-User-Id` header instead |
-| MCP authorization, Access Token Privilege Restriction (no token passthrough) | the forge token is issued to muster for the forge, and only the egress gateway puts it on a request; no MCP server or runtime receives the caller's token. kagent's own `tokenPassthrough` (RemoteMCPServer, ModelConfig, ModelProviderConfig) gets no token from this controller |
+| OAuth 2.1 | muster is the OAuth client: the access and refresh tokens stay in muster, and the sandbox never holds them |
+| RFC 9700 §2.3 (audience-restricted access tokens) | the caller's token is issued for the controller; `UpstreamAuth` does not forward it to a runtime, which gets the user ID in kagent's `X-User-Id` header instead. Each forge or ChatGPT token goes only to the origins (and path) the installation pins it to |
+| none (credential injection) | the egress gateway, a platform component, puts the token muster holds as the OAuth client on the request; the sandbox only holds placeholders. No OAuth or MCP specification defines this hop, and forges offer no token exchange (RFC 8693) to replace it |
 
-## Upstream exit
+## Upstream
 
-The compiler is the bridge for one gap: an `EgressAuthentication` source can be
-`secretKeyRef` or `actorJwt`, not a credential URI of another provider.
-kagent already validates any `ate-secret://` provider in a compiled policy. Two
-upstream changes remove this binary's part:
+The compiler uses kagent's extension point for embedding controllers
+(`app.Options.EgressPolicyCompilers`, kagent-dev/kagent#3263) as designed, so
+it is no fork deviation and needs no upstream exit. An `EgressAuthentication`
+source naming a credential URI would not replace it: EgressPolicy is a
+namespaced object an organization admin writes, and such a source would let
+them put a person's forge token on any origin. Which token goes to which origin
+stays an installation setting.
 
-1. an `EgressAuthentication` source that names a credential URI, limited to
-   the providers the installation's controller configuration allows (no
-   upstream issue is filed yet; kagent-dev/kagent#3096 covers Kubernetes
-   Secrets only); the forge
-   EgressPolicy then carries the credential itself and `--egress-credentials`
-   goes away;
-2. kagent-dev/kagent#3441, the Session in the compiler input, for a rule per
-   Session.
+Two upstream changes would narrow it:
+
+1. agent-substrate/substrate#2541, the path scope, after which `pathPrefix`
+   needs a kagent upstream change on `egress.Credential` too;
+2. kagent-dev/kagent#3441, the Session in the compiler input, so the header is
+   added only to Sessions started with the provider rather than to every
+   Session in the namespace.

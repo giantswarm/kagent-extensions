@@ -16,6 +16,7 @@ const (
 	atespace            = "org-acme"
 	githubHost          = "github.com"
 	authorizationHeader = "authorization"
+	bearerPrefix        = "Bearer "
 )
 
 // github is the list agent-platform renders for a GitHub provider instance:
@@ -102,7 +103,7 @@ func TestCompilePathPrefixedCredentialBesideTheHostOne(t *testing.T) {
 // invalid and deny the actor everything.
 func TestCompileKeepsTheAgentsOwnCredential(t *testing.T) {
 	own := header("Authorization", "token ", "ate-secret://k8s.io/default/org-acme/github-token/token")
-	actorJWT := &ateapipb.CredentialHeader{Header: authorizationHeader, Prefix: "Bearer ", ActorJwt: &ateapipb.ActorJwtSource{Audiences: []string{"gitlab"}, ExpirationSeconds: 300}}
+	actorJWT := &ateapipb.CredentialHeader{Header: authorizationHeader, Prefix: bearerPrefix, ActorJwt: &ateapipb.ActorJwtSource{Audiences: []string{"gitlab"}, ExpirationSeconds: 300}}
 	policy := &ateapipb.EgressPolicy{Rules: []*ateapipb.EgressRule{
 		httpsRule(githubHost, 443, &ateapipb.HttpRuleEffects{ReplaceHeaders: []*ateapipb.CredentialHeader{own}}),
 		httpsRule("gitlab.example.com", 443, &ateapipb.HttpRuleEffects{PathHeaderReplacements: []*ateapipb.HttpPathHeaderReplacements{{PathPrefix: "/api/", ReplaceHeaders: []*ateapipb.CredentialHeader{actorJWT}}}}),
@@ -126,13 +127,52 @@ func TestCompileIsIdempotent(t *testing.T) {
 	require.True(t, proto.Equal(once, twice), "got %v", twice)
 }
 
-func TestCompileLeavesGatewayTargets(t *testing.T) {
-	credentials, err := Parse(github)
-	require.NoError(t, err)
-	input := egresspolicy.Input{Atespace: atespace, GatewayTargets: []egresspolicy.GatewayTarget{{Origin: "https://mcp.example.com:443", Header: authorizationHeader, Prefix: "Bearer "}}}
-	policy := granted("mcp.example.com")
-	require.NoError(t, credentials.Compile(t.Context(), input, policy))
-	require.Nil(t, policy.GetRules()[0].GetHttps().GetEffects(), "a tokenPassthrough target is not this compiler's to bind")
+// A tokenPassthrough target is checked by kagent at origin level once any
+// compiler ran: an entry without a path prefix for its origin and header binds
+// it, a path-scoped entry does not, and a target no entry names stays unbound.
+func TestCompileGatewayTargets(t *testing.T) {
+	target := egresspolicy.GatewayTarget{Origin: "https://mcp.example.com:443", Header: authorizationHeader, Prefix: bearerPrefix}
+	input := egresspolicy.Input{Atespace: atespace, GatewayTargets: []egresspolicy.GatewayTarget{target}}
+	for name, test := range map[string]struct {
+		raw      string
+		hostWide bool
+		scoped   bool
+	}{
+		"no entry for the origin": {raw: github},
+		"entry for the origin":    {raw: `[{"origin": "https://mcp.example.com", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/mcp/api"}]`, hostWide: true},
+		"path-scoped entry":       {raw: `[{"origin": "https://mcp.example.com", "pathPrefix": "/mcp/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/mcp/api"}]`, scoped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			credentials, err := Parse(test.raw)
+			require.NoError(t, err)
+			policy := granted("mcp.example.com")
+			require.NoError(t, credentials.Compile(t.Context(), input, policy))
+			effects := policy.GetRules()[0].GetHttps().GetEffects()
+			require.Equal(t, test.hostWide, len(effects.GetReplaceHeaders()) == 1, "host-wide header binding the target")
+			require.Equal(t, test.scoped, len(effects.GetPathHeaderReplacements()) == 1, "path-scoped header, which leaves the target unbound")
+		})
+	}
+}
+
+// A codex ChatGPT ModelConfig authenticates chatgpt.com with an Actor JWT on
+// the whole origin (ModelConfig.spec.actorJwt). The person's ChatGPT login is
+// added for /backend-api/codex/ only, where the gateway's longest matching
+// path prefix takes precedence over the origin-wide header.
+func TestCompileScopesAPersonsLoginUnderTheAgentsOriginWideCredential(t *testing.T) {
+	actorJWT := &ateapipb.CredentialHeader{Header: authorizationHeader, Prefix: bearerPrefix, ActorJwt: &ateapipb.ActorJwtSource{Audiences: []string{"chatgpt.com"}, ExpirationSeconds: 300}}
+	policy := &ateapipb.EgressPolicy{Rules: []*ateapipb.EgressRule{
+		httpsRule("chatgpt.com", 443, &ateapipb.HttpRuleEffects{ReplaceHeaders: []*ateapipb.CredentialHeader{actorJWT}}),
+	}}
+
+	compile(t, `[{"origin": "https://chatgpt.com", "pathPrefix": "/backend-api/codex/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/chatgpt/api"}]`, policy)
+
+	effects := policy.GetRules()[0].GetHttps().GetEffects()
+	require.Len(t, effects.GetReplaceHeaders(), 1)
+	require.True(t, proto.Equal(actorJWT, effects.GetReplaceHeaders()[0]), "the Agent's origin-wide credential stays")
+	require.Len(t, effects.GetPathHeaderReplacements(), 1)
+	group := effects.GetPathHeaderReplacements()[0]
+	require.Equal(t, "/backend-api/codex/", group.GetPathPrefix())
+	require.Equal(t, "ate-secret://muster.giantswarm.io/chatgpt/api", group.GetReplaceHeaders()[0].GetCredentialUri())
 }
 
 // The URI names a provider instance and what it is for, never a person or a
