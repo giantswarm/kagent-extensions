@@ -622,9 +622,11 @@ func TestUpstreamAuth(t *testing.T) {
 	}{
 		{session: person, userID: aliceEmail},
 		{session: machine, userID: workspaceUser},
-		{session: auth.SessionReaderSession{P: ReaderPrincipal(readerUser, nil)}},
+		{session: auth.SessionReaderSession{P: ReaderPrincipal(readerUser, nil)}, userID: readerUser},
 		{session: auth.ControlPlaneSession{}},
 	} {
+		_, tokenSource := test.session.(auth.TokenSource)
+		require.False(t, tokenSource, "%T must hold no bearer credential to forward", test.session)
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://runtime", nil)
 		// Whatever the request carried, the caller's token never travels on.
 		request.Header.Set("Authorization", "Bearer caller")

@@ -24,8 +24,8 @@ no authorization settings. This binary keeps its own flags and their
 | `KAGENT_AUTH_ISSUER`, `KAGENT_AUTH_AUDIENCES`, `KAGENT_AUTH_JWKS_URL`, `KAGENT_AUTH_JWKS_ALLOW_HTTP` | `KAGENT_EXTENSIONS_OIDC_ISSUERS` | `[{"issuer", "audiences", "jwksURL"}]`; an in-cluster `http://` key set is accepted |
 | `KAGENT_AUTH_USER_ID_CLAIM=email` | `KAGENT_EXTENSIONS_OIDC_USERNAME_CLAIM=email` | `email`; a token whose email is not verified is refused |
 | `KAGENT_AUTH_MODE=trusted-proxy` | none | the binary reads the bearer token alone; `server.auth.mode` in `controller.yaml` is not read |
-| `KAGENT_SESSION_CREDENTIAL_AUTHORITY` | `KAGENT_EXTENSIONS_EGRESS_CREDENTIALS` | one Basic and one Bearer entry per `workspace-manager.providers` instance, under muster's authority ([egress credentials](egress-credentials.md)) |
-| `IMAGE_TAG` | `KAGENT_EXTENSIONS_CHART_RELEASE` | the kagent chart release the installation runs |
+| `KAGENT_SESSION_CREDENTIAL_AUTHORITY` | `KAGENT_EXTENSIONS_EGRESS_CREDENTIALS` | not rendered yet; to be one Basic and one Bearer entry per `workspace-manager.providers` instance, under muster's authority ([egress credentials](egress-credentials.md)) |
+| `IMAGE_TAG` | `KAGENT_EXTENSIONS_CHART_RELEASE` | not rendered yet; to be the kagent chart release the installation runs |
 | `KAGENT_LOG_LEVEL` | `logging.level` in `controller.yaml`, or `KAGENT_EXTENSIONS_LOG_LEVEL` | |
 
 ## What `controller.yaml` must not set

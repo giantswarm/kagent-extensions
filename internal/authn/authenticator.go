@@ -236,17 +236,12 @@ func (a *Authenticator) admitted(user string) bool {
 	return slices.Contains(a.machineCallers, user) || (a.sessionReader != "" && user == a.sessionReader)
 }
 
-// UpstreamAuth forwards the caller's user ID to a runtime, never its bearer
-// token: a runtime's outbound credentials are the egress gateway's to add, so
-// the caller's token reaches no tool server. A session of another kind
-// forwards nothing.
+// UpstreamAuth forwards the caller's user ID to a runtime (X-User-Id), never
+// its bearer token: no session this authenticator returns is an
+// auth.TokenSource, so auth.ForwardCredential drops the Authorization header.
+// A runtime's outbound credentials are the egress gateway's to add.
 func (a *Authenticator) UpstreamAuth(r *http.Request, session auth.Session, _ string) error {
-	r.Header.Del("Authorization")
-	r.Header.Del("X-User-Id")
-	if typed, ok := session.(*Session); ok && typed.principal.ID != "" {
-		r.Header.Set("X-User-Id", typed.principal.ID)
-	}
-	return nil
+	return auth.ForwardCredential(r, session)
 }
 
 func sortedGroups(groups []string) []string {

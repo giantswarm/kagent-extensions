@@ -42,8 +42,8 @@ information, a query or a fragment, an HTTP or wildcard origin, and two entries
 for the same header on the same origin and path prefix. Without the flag, no
 compiler is registered.
 
-agent-platform renders the list from `workspace-manager.providers`, the same
-provider instances it lists in muster's `credentialProvider.releasable`. muster
+agent-platform does not render the list yet. It is to derive it from
+`workspace-manager.providers`, the same provider instances it lists in muster's `credentialProvider.releasable`. muster
 answers `ate-secret://<authority>/<instance>/git` with the git credential
 already encoded for Basic, and `.../api` with the bare token:
 
@@ -85,7 +85,8 @@ muster's refusal, never another person's token.
 | RFC 6750 (Bearer) | forge API calls: `Authorization: Bearer <token>` |
 | RFC 7617 (Basic) | git over HTTPS, with the token as password, as the forges document it |
 | OAuth 2.1 | the forge access token and its refresh token stay in muster; the client (the sandbox) never holds them |
-| MCP authorization (no token passthrough) | the controller does not forward the caller's bearer to a runtime (`UpstreamAuth`), and the forge token was issued to muster for the forge |
+| RFC 9700 §2.3 (audience-restricted access tokens) | the caller's token is issued for the controller; `UpstreamAuth` does not forward it to a runtime, which gets the user ID in kagent's `X-User-Id` header instead |
+| MCP authorization, Access Token Privilege Restriction (no token passthrough) | the forge token is issued to muster for the forge, and only the egress gateway puts it on a request; no MCP server or runtime receives the caller's token. kagent's own `tokenPassthrough` (RemoteMCPServer, ModelConfig, ModelProviderConfig) gets no token from this controller |
 
 ## Upstream exit
 
@@ -94,8 +95,10 @@ The compiler is the bridge for one gap: an `EgressAuthentication` source can be
 kagent already validates any `ate-secret://` provider in a compiled policy. Two
 upstream changes remove this binary's part:
 
-1. an `EgressAuthentication` source that names a credential URI, limited to the
-   providers the installation's controller configuration allows; the forge
+1. an `EgressAuthentication` source that names a credential URI, limited to
+   the providers the installation's controller configuration allows (no
+   upstream issue is filed yet; kagent-dev/kagent#3096 covers Kubernetes
+   Secrets only); the forge
    EgressPolicy then carries the credential itself and `--egress-credentials`
    goes away;
 2. kagent-dev/kagent#3441, the Session in the compiler input, for a rule per

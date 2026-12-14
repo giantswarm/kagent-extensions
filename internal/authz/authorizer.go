@@ -16,7 +16,6 @@ import (
 	"github.com/kagent-dev/kagent/go/api/authorization"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 	"golang.org/x/sync/errgroup"
-
 	"golang.org/x/sync/singleflight"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"

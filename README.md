@@ -7,7 +7,8 @@ start-up is a library: `github.com/kagent-dev/kagent/go/core/pkg/app` exposes
 [giantswarm/kagent-upstream](https://github.com/giantswarm/kagent-upstream),
 with its own authenticator, authorizer and egress credentials.
 
-**Status:** builds on kagent v1.0.2 through the fork's 2.0 candidate
+**Status:** builds on kagent `release/v1.0.x` (v1.0.1 with v1.0.2's backports
+but kagent-dev/kagent#3989) through the fork's 2.0 candidate
 (giantswarm/kagent-upstream#1022 at `07a03e2582e0`). The authenticator and the
 authorizer run on the installations of the 1.x line (`controller-extensions`
 1.34.0). Git and gh as the person ([egress credentials](docs/egress-credentials.md))
@@ -149,7 +150,7 @@ anyway, for a test of another release.
 | Seam | Where | Fork ledger row | |
 |---|---|---|---|
 | `app.Run(ctx, cfg, opts)`, `app.Options{Authenticator, Authorizer}`, `auth.AuthProvider`, `auth.CollectionAuthorizer`, `auth.ControlPlaneSession`, `config.Load` | upstream | | |
-| `app.Options.EgressPolicyCompilers`, `egresspolicy.Compiler` | upstream (kagent-dev/kagent#3263) | | the egress credentials; with a compiler registered, a tokenPassthrough target must be bound by one, so a tokenPassthrough RemoteMCPServer fails its Session's start |
+| `app.Options.EgressPolicyCompilers`, `egresspolicy.Compiler` | upstream (kagent-dev/kagent#3263) | | the egress credentials; with a compiler registered, a tokenPassthrough target must be bound by one, so an Agent using `tokenPassthrough` (RemoteMCPServer, ModelConfig, ModelProviderConfig) fails its Session's start; without one such a target gets no caller token, since `UpstreamAuth` forwards none |
 | `auth.SessionReaderSession` | fork only | `auth-admit-one-serviceaccount-to-read-any` | the session reader, and the tombstone read of a deleted Session; the controller refuses it on every route but `GetSession` |
 | `auth.ErrReviewUnavailable`, mapped to `Unavailable` by the controller's services | fork only | `auth-authorize-each-caller-against-kubernetes-rbac` | without it an unanswered review is a refusal; upstream maps every authorizer error to `PermissionDenied` |
 | `app.Options.ExtraMigrations`, `migrations.LineSources` | `ExtraMigrations` upstream, `LineSources` fork only | `api-add-reusable-egress-policies-for-agents` | the line's own migrations, which the fork's controller runs after the built-in ones; `TestOptionsFollowTheForkController` fails when the fork's controller sets an option this binary does not |

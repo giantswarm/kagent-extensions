@@ -26,7 +26,7 @@ const forkControllerFile = "core/cmd/controller/main.go"
 
 func TestControllerOptions(t *testing.T) {
 	authenticator, authorizer := &authn.Authenticator{}, auth.NoopAuthorizer{}
-	compilers := []egresspolicy.Compiler{&egress.Credentials{}}
+	compilers := []egresspolicy.Compiler{&egress.CredentialCompiler{}}
 	for _, schema := range []string{"", "tenant"} {
 		options := controllerOptions(authenticator, authorizer, compilers, schema)
 		require.Same(t, authenticator, options.Authenticator)
@@ -74,7 +74,7 @@ func TestOptionsFollowTheForkController(t *testing.T) {
 	})
 	require.NotEmpty(t, fork, "%s builds no app.Options literal: compare its options by hand", forkControllerFile)
 
-	options := reflect.ValueOf(controllerOptions(&authn.Authenticator{}, auth.NoopAuthorizer{}, []egresspolicy.Compiler{&egress.Credentials{}}, ""))
+	options := reflect.ValueOf(controllerOptions(&authn.Authenticator{}, auth.NoopAuthorizer{}, []egresspolicy.Compiler{&egress.CredentialCompiler{}}, ""))
 	var ours []string
 	for i := range options.NumField() {
 		name := options.Type().Field(i).Name

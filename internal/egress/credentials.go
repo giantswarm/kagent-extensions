@@ -47,9 +47,9 @@ type Credential struct {
 	URI string `json:"uri"`
 }
 
-// Credentials is an egresspolicy.Compiler that adds each credential to the
-// rule of its origin, when the policy already has one.
-type Credentials struct {
+// CredentialCompiler is an egresspolicy.Compiler that adds each credential to
+// the rule of its origin, when the policy already has one.
+type CredentialCompiler struct {
 	credentials []Credential
 	hosts       []hostPort
 }
@@ -59,10 +59,10 @@ type hostPort struct {
 	port int32
 }
 
-var _ egresspolicy.Compiler = (*Credentials)(nil)
+var _ egresspolicy.Compiler = (*CredentialCompiler)(nil)
 
 // Parse reads a JSON list of credentials and validates every entry.
-func Parse(raw string) (*Credentials, error) {
+func Parse(raw string) (*CredentialCompiler, error) {
 	var credentials []Credential
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -74,11 +74,11 @@ func Parse(raw string) (*Credentials, error) {
 
 // New validates credentials and returns their compiler. Two entries may not
 // replace the same header on the same origin and path prefix.
-func New(credentials []Credential) (*Credentials, error) {
+func New(credentials []Credential) (*CredentialCompiler, error) {
 	if len(credentials) == 0 {
 		return nil, errors.New("no credentials")
 	}
-	c := &Credentials{}
+	c := &CredentialCompiler{}
 	seen := map[string]bool{}
 	for _, credential := range credentials {
 		canonical, target, err := validate(credential)
@@ -99,9 +99,11 @@ func New(credentials []Credential) (*Credentials, error) {
 // Compile adds each credential's header to the HTTPS rule that grants exactly
 // its origin. An origin the policy does not grant gets nothing, and a header
 // the rule already replaces for the same path prefix is kept as it is: the
-// Agent's own credential wins. Gateway targets are left to the compilers that
-// own them.
-func (c *Credentials) Compile(_ context.Context, _ egresspolicy.Input, policy *ateapipb.EgressPolicy) error {
+// Agent's own credential wins. It binds no tokenPassthrough target
+// (Input.GatewayTargets): with any compiler registered, kagent refuses a
+// policy that leaves one unbound, and this controller forwards no caller token
+// to bind.
+func (c *CredentialCompiler) Compile(_ context.Context, _ egresspolicy.Input, policy *ateapipb.EgressPolicy) error {
 	for i, credential := range c.credentials {
 		rule := grantingRule(policy, c.hosts[i])
 		if rule == nil {

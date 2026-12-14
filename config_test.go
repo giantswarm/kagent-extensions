@@ -258,7 +258,7 @@ func TestEgressPolicyCompilers(t *testing.T) {
 	compilers, err = o.egressPolicyCompilers()
 	require.NoError(t, err)
 	require.Len(t, compilers, 1)
-	require.IsType(t, &egress.Credentials{}, compilers[0])
+	require.IsType(t, &egress.CredentialCompiler{}, compilers[0])
 
 	o, err = parse(t, "--egress-credentials", `[{"origin":"https://github.com","uri":"ate-secret://k8s.io/default/kagent/token/value"}]`)
 	require.NoError(t, err)
