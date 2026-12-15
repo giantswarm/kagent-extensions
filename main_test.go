@@ -32,10 +32,31 @@ func TestControllerOptions(t *testing.T) {
 		require.Same(t, authenticator, options.Authenticator)
 		require.Equal(t, authorizer, options.Authorizer)
 		require.Equal(t, compilers, options.EgressPolicyCompilers)
-		require.Equal(t, migrations.LineSources(schema), options.ExtraMigrations, schema)
+		requireSameSources(t, migrations.LineSources(schema), options.ExtraMigrations, schema)
 		require.NotEmpty(t, options.ExtraMigrations[0].Schema, schema)
 	}
 	require.Nil(t, controllerOptions(authenticator, authorizer, nil, "").EgressPolicyCompilers, "no compiler keeps upstream's unbound gateway targets")
+}
+
+// requireSameSources compares migration sources, their PreCheck by the
+// function it is: require.Equal never finds two non-nil funcs equal.
+func requireSameSources(t *testing.T, want, got []migrations.Source, msg string) {
+	t.Helper()
+	require.Len(t, got, len(want), msg)
+	for i := range want {
+		require.Equal(t, funcPointer(want[i].PreCheck), funcPointer(got[i].PreCheck), msg)
+		w, g := want[i], got[i]
+		w.PreCheck, g.PreCheck = nil, nil
+		require.Equal(t, w, g, msg)
+	}
+}
+
+func funcPointer(f any) uintptr {
+	v := reflect.ValueOf(f)
+	if v.IsNil() {
+		return 0
+	}
+	return v.Pointer()
 }
 
 // ownOptions are the app.Options fields this binary sets beyond the fork

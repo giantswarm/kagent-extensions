@@ -29,6 +29,11 @@ func forkResourceTypes(t *testing.T) []string {
 	require.NoError(t, err)
 	root := strings.TrimSpace(string(out))
 	kinds := stringConstants(t, filepath.Join(root, "api", "v1alpha3"))
+	imported := map[string]map[string]string{
+		"v1alpha3":       kinds,
+		"kagentv1alpha3": kinds,
+		"auth":           stringConstants(t, filepath.Join(root, "core", "pkg", "auth")),
+	}
 
 	found := map[string]bool{}
 	err = filepath.WalkDir(filepath.Join(root, "core"), func(path string, entry fs.DirEntry, err error) error {
@@ -53,7 +58,7 @@ func forkResourceTypes(t *testing.T) []string {
 						expr = node.Args[len(node.Args)-1]
 					}
 				}
-				if value, ok := resolveString(expr, constants, kinds); ok {
+				if value, ok := resolveString(expr, constants, imported); ok {
 					found[value] = true
 				}
 				return true
@@ -112,7 +117,9 @@ func stringConstants(t *testing.T, dir string) map[string]string {
 	return constants
 }
 
-func resolveString(expr ast.Expr, constants, kinds map[string]string) (string, bool) {
+// resolveString resolves a string literal, a constant of the package itself, or
+// a constant of an imported package named by its identifier in imported.
+func resolveString(expr ast.Expr, constants map[string]string, imported map[string]map[string]string) (string, bool) {
 	switch expr := expr.(type) {
 	case *ast.BasicLit:
 		value, err := strconv.Unquote(expr.Value)
@@ -121,8 +128,8 @@ func resolveString(expr ast.Expr, constants, kinds map[string]string) (string, b
 		value, ok := constants[expr.Name]
 		return value, ok
 	case *ast.SelectorExpr:
-		if isIdent(expr.X, "v1alpha3") || isIdent(expr.X, "kagentv1alpha3") {
-			value, ok := kinds[expr.Sel.Name]
+		if pkg, ok := expr.X.(*ast.Ident); ok {
+			value, ok := imported[pkg.Name][expr.Sel.Name]
 			return value, ok
 		}
 	}

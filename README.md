@@ -9,7 +9,7 @@ with its own authenticator, authorizer and egress credentials.
 
 **Status:** builds on kagent `release/v1.0.x` (v1.0.1 with v1.0.2's backports
 but kagent-dev/kagent#3989) through the fork's 2.0 candidate
-(giantswarm/kagent-upstream#1022 at `07a03e2582e0`). The authenticator and the
+(giantswarm/kagent-upstream#1022 at `434d374c06a0`). The authenticator and the
 authorizer run on the installations of the 1.x line (`controller-extensions`
 1.34.0). Git, gh and ChatGPT as the person ([egress credentials](docs/egress-credentials.md))
 is unit-tested and not yet proven on a cluster. The `E2E` workflow is skipped
