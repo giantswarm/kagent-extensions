@@ -131,7 +131,7 @@ func database(t *testing.T) string {
 func TestLoadControllerConfig(t *testing.T) {
 	cfg, err := loadControllerConfig(options{&extensionsv1.ExtensionsConfig{Config: new(writeConfig(t, database(t)+"kubernetes: {namespace: kagent, watchNamespaces: [org-acme, public-agents]}")), LogLevel: new("debug")}})
 	require.NoError(t, err)
-	require.Equal(t, []string{"org-acme", "public-agents"}, cfg.GetKubernetes().GetWatchNamespaces())
+	require.Equal(t, []string{"org-acme", publicAgentsNamespace}, cfg.GetKubernetes().GetWatchNamespaces())
 	require.Equal(t, "debug", cfg.GetLogging().GetLevel(), "--log-level overrides the file")
 }
 

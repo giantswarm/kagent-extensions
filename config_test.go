@@ -20,6 +20,9 @@ import (
 
 const unknownFieldError = "unknown field"
 
+// publicAgentsNamespace is the namespace of public agents the platform includes.
+const publicAgentsNamespace = "public-agents"
+
 const issuerConfig = `oidc_issuers:
   - issuer: https://dex.example.com
     audiences: [oauth2-proxy, backstage, muster, kagent-cli]
@@ -70,7 +73,7 @@ egress_credentials:
 	require.NoError(t, err)
 	require.True(t, authorizer.NamespaceSelector.Matches(labels.Set{"agent-platform.giantswarm.io/organization": "west"}))
 	require.False(t, authorizer.NamespaceSelector.Matches(labels.Set{"kubernetes.io/metadata.name": "kube-system"}))
-	require.Equal(t, []string{"public-agents"}, authorizer.IncludedNamespaces)
+	require.Equal(t, []string{publicAgentsNamespace}, authorizer.IncludedNamespaces)
 	require.Equal(t, []string{"org-west"}, authorizer.Namespaces)
 	require.Equal(t, authz.DefaultDecisionTTL, authorizer.DecisionTTL)
 
@@ -97,7 +100,7 @@ chartRelease: 2.0.0
 `)
 	require.NoError(t, err)
 	require.Equal(t, []string{"agent-platform/workspace-manager"}, o.GetMachineCallers())
-	require.Equal(t, []string{"public-agents"}, o.GetIncludeNamespaces())
+	require.Equal(t, []string{publicAgentsNamespace}, o.GetIncludeNamespaces())
 	require.Equal(t, "http://dex.dex.svc:5557/keys", o.GetOidcIssuers()[0].GetJwksUrl())
 	require.Equal(t, "agent-platform/klaus-gateway", o.GetSessionReader())
 }
