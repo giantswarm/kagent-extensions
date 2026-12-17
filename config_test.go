@@ -40,10 +40,10 @@ func TestExtensionsConfig(t *testing.T) {
 	o, err := parse(t, issuerConfig+`
 oidc_username_prefix: 'oidc:'
 oidc_groups_prefix: 'oidc:'
-machine_caller: [agent-platform/workspace-manager, agent-platform/agent-manager]
+machine_callers: [agent-platform/workspace-manager, agent-platform/agent-manager]
 session_reader: agent-platform/klaus-gateway
 namespace_selector: agent-platform.giantswarm.io/organization
-include_namespace: [public-agents]
+include_namespaces: [public-agents]
 token_review_cache_ttl: 5s
 egress_credentials:
   - origin: https://api.github.com
@@ -80,14 +80,36 @@ egress_credentials:
 	require.IsType(t, &egress.CredentialCompiler{}, compilers[0])
 }
 
+// The documented form uses the protobuf JSON names, as the kagent chart's
+// controller.yaml does.
+func TestExtensionsConfigJSONNames(t *testing.T) {
+	o, err := parse(t, `
+oidcIssuers:
+  - issuer: https://dex.example.com
+    audiences: [kagent]
+    jwksURL: http://dex.dex.svc:5557/keys
+oidcUsernameClaim: email
+machineAudience: kagent
+machineCallers: [agent-platform/workspace-manager]
+sessionReader: agent-platform/klaus-gateway
+includeNamespaces: [public-agents]
+chartRelease: 2.0.0
+`)
+	require.NoError(t, err)
+	require.Equal(t, []string{"agent-platform/workspace-manager"}, o.GetMachineCallers())
+	require.Equal(t, []string{"public-agents"}, o.GetIncludeNamespaces())
+	require.Equal(t, "http://dex.dex.svc:5557/keys", o.GetOidcIssuers()[0].GetJwksUrl())
+	require.Equal(t, "agent-platform/klaus-gateway", o.GetSessionReader())
+}
+
 func TestExplicitFlagOverrides(t *testing.T) {
 	t.Setenv("KAGENT_EXTENSIONS_OIDC_USERNAME_CLAIM", "ignored")
 	o, err := parse(t, issuerConfig+`
 oidc_username_claim: preferred_username
 oidc_groups_claim: custom_groups
 authorization_mode: invalid
-include_namespace: [public-agents]
-machine_caller: [agent-platform/workspace-manager]
+include_namespaces: [public-agents]
+machine_callers: [agent-platform/workspace-manager]
 check_config: true
 allow_version_skew: true
 log_level: warn
@@ -102,8 +124,8 @@ log_level: warn
 	require.Equal(t, "preferred_username", o.GetOidcUsernameClaim())
 	require.Empty(t, o.GetOidcGroupsClaim())
 	require.Equal(t, authorizationModeKubernetes, o.GetAuthorizationMode())
-	require.Equal(t, []string{"backstage/backstage", "tools/runner", "tools/other"}, o.GetMachineCaller())
-	require.Empty(t, o.GetIncludeNamespace())
+	require.Equal(t, []string{"backstage/backstage", "tools/runner", "tools/other"}, o.GetMachineCallers())
+	require.Empty(t, o.GetIncludeNamespaces())
 	require.False(t, o.GetCheckConfig())
 	require.False(t, o.GetAllowVersionSkew())
 	require.Equal(t, "debug", o.GetLogLevel())
@@ -123,13 +145,13 @@ func TestExtensionsConfigRejectsInvalidInput(t *testing.T) {
 		{"unknown nested key", "oidc_issuers: [{issuer: a, audience: []}]", unknownFieldError},
 		{"duplicate key", issuerConfig + "chart_release: other", "already set"},
 		{"invalid authorization", issuerConfig + "authorization_mode: rbac", "authorization_mode"},
-		{"missing machine audience", issuerConfig + "machine_caller: [tools/runner]\nmachine_audience: ''", "need an audience"},
-		{"invalid account", issuerConfig + "machine_caller: [Bad/team]", "machine_caller"},
+		{"missing machine audience", issuerConfig + "machine_callers: [tools/runner]\nmachine_audience: ''", "need an audience"},
+		{"invalid account", issuerConfig + "machine_callers: [Bad/team]", "machine_callers"},
 		{"invalid reader", issuerConfig + "session_reader: /klaus-gateway", "session_reader"},
-		{"reader is a machine caller", issuerConfig + "machine_caller: [tools/reader]\nsession_reader: tools/reader", "must not also be a machine caller"},
+		{"reader is a machine caller", issuerConfig + "machine_callers: [tools/reader]\nsession_reader: tools/reader", "must not also be a machine caller"},
 		{"negative review TTL", issuerConfig + "token_review_cache_ttl: -1s", "token_review_cache_ttl"},
 		{"review TTL exceeds Go duration", issuerConfig + "token_review_cache_ttl: 9223372037s", "token_review_cache_ttl"},
-		{"invalid include namespace", issuerConfig + "include_namespace: [Bad]", "include_namespace"},
+		{"invalid include namespace", issuerConfig + "include_namespaces: [Bad]", "include_namespaces"},
 		{"negative decision TTL", issuerConfig + "authorization_decision_ttl: -1s", "authorization_decision_ttl"},
 		{"missing chart release", "oidc_issuers: [{issuer: a}]", "chart_release"},
 		{"inline credential", issuerConfig + "egress_credentials: [{origin: https://example.com, token: inline}]", unknownFieldError},

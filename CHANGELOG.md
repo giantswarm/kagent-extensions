@@ -10,7 +10,7 @@ Released versions are recorded in [GitHub Releases](https://github.com/giantswar
 
 ### Changed
 
-- Load authentication, authorization, egress credential bindings and chart release settings from `extensions.yaml` at `/etc/kagent-extensions/extensions.yaml` by default. `--extensions-config` selects the file and explicit flags override its settings.
+- Load authentication, authorization, egress credential bindings and chart release settings from `extensions.yaml` at `/etc/kagent-extensions/extensions.yaml` by default. `--extensions-config` selects the file and explicit flags override its settings. The repeated settings are `machineCallers` and `includeNamespaces`.
 
 ### Removed
 

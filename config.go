@@ -63,8 +63,8 @@ func parseOptions(flags *flag.FlagSet, arguments []string) (options, error) {
 	var machineCallers, includedNamespaces stringList
 	flags.Var(&machineCallers, "machine-caller", "Machine caller <namespace>/<name>. Repeat or separate with commas.")
 	flags.Var(&includedNamespaces, "include-namespace", "Namespace to include in collection reads. Repeat or separate with commas.")
-	overrides["machine-caller"] = func(s *configv1.ExtensionsConfig) { s.MachineCaller = machineCallers }
-	overrides["include-namespace"] = func(s *configv1.ExtensionsConfig) { s.IncludeNamespace = includedNamespaces }
+	overrides["machine-caller"] = func(s *configv1.ExtensionsConfig) { s.MachineCallers = machineCallers }
+	overrides["include-namespace"] = func(s *configv1.ExtensionsConfig) { s.IncludeNamespaces = includedNamespaces }
 
 	reviewTTL := flags.Duration("token-review-cache-ttl", authn.DefaultReviewCacheTTL, "How long to remember an authenticated ServiceAccount token.")
 	decisionTTL := flags.Duration("authorization-decision-ttl", authz.DefaultDecisionTTL, "How long to reuse a SubjectAccessReview answer.")
@@ -157,10 +157,10 @@ func (o options) authenticatorConfig() (authn.Config, error) {
 			URL: issuer.GetIssuer(), Audiences: issuer.GetAudiences(), JWKSURL: issuer.GetJwksUrl(),
 		})
 	}
-	for _, caller := range o.GetMachineCaller() {
+	for _, caller := range o.GetMachineCallers() {
 		user, err := authn.ServiceAccountUser(caller)
 		if err != nil {
-			return authn.Config{}, fmt.Errorf("machine_caller %q: %w", caller, err)
+			return authn.Config{}, fmt.Errorf("machine_callers %q: %w", caller, err)
 		}
 		settings.MachineCallers = append(settings.MachineCallers, user)
 	}
@@ -181,7 +181,7 @@ func (o options) authorizerConfig(watchNamespaces []string) (authz.Config, error
 	}
 	return authz.Config{
 		Namespaces: watchNamespaces, NamespaceSelector: selector,
-		IncludedNamespaces: o.GetIncludeNamespace(), DecisionTTL: o.GetAuthorizationDecisionTtl().AsDuration(),
+		IncludedNamespaces: o.GetIncludeNamespaces(), DecisionTTL: o.GetAuthorizationDecisionTtl().AsDuration(),
 	}, nil
 }
 

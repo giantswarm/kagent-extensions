@@ -16,12 +16,12 @@ message ExtensionsConfig {
   option (buf.validate.message).cel = {
     id: "machine_audience.required"
     message: "machine callers and the session reader need an audience"
-    expression: "(size(this.machine_caller) == 0 && this.session_reader == '') || this.machine_audience != ''"
+    expression: "(size(this.machine_callers) == 0 && this.session_reader == '') || this.machine_audience != ''"
   };
   option (buf.validate.message).cel = {
     id: "session_reader.separate"
     message: "the session reader must not also be a machine caller"
-    expression: "this.session_reader == '' || !(this.session_reader in this.machine_caller)"
+    expression: "this.session_reader == '' || !(this.session_reader in this.machine_callers)"
   };
   option (buf.validate.message).cel = {
     id: "chart_release.required"
@@ -35,8 +35,8 @@ message ExtensionsConfig {
   string oidc_username_prefix = 4;
   string oidc_groups_prefix = 5;
   optional string machine_audience = 6;
-  repeated string machine_caller = 7 [(buf.validate.field).repeated.items.cel = {
-    id: "machine_caller.service_account"
+  repeated string machine_callers = 7 [(buf.validate.field).repeated.items.cel = {
+    id: "machine_callers.service_account"
     message: "expected a ServiceAccount as <namespace>/<name>"
     expression: "this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253"
   }];
@@ -59,7 +59,7 @@ message ExtensionsConfig {
     ]
   }];
   string namespace_selector = 11 [(buf.validate.field).string.pattern = "^[a-zA-Z0-9._/!=(),<> \\t\\r\\n-]*$"];
-  repeated string include_namespace = 12 [(buf.validate.field).repeated.items.string = {
+  repeated string include_namespaces = 12 [(buf.validate.field).repeated.items.string = {
     max_len: 63
     pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
   }];

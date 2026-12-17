@@ -107,7 +107,9 @@ Every check is a `SubjectAccessReview`:
 
 Mount the extensions configuration as `/etc/kagent-extensions/extensions.yaml`,
 or set `--extensions-config` to its path. It uses the kagent controller's
-strict YAML loader and rejects unknown fields. Explicit CLI flags override
+strict YAML loader and rejects unknown fields. Keys are the protobuf JSON names
+(lowerCamelCase), as in the kagent chart's `controller.yaml`; the proto field
+names (`snake_case`) are accepted too. Explicit CLI flags override
 file values. Repeated flags replace the corresponding YAML list and can be
 given multiple times on the command line. The binary reads the kagent
 chart's configuration separately from `/etc/kagent/controller.yaml`. The
@@ -117,24 +119,24 @@ binary refuses `server.auth.serviceAccount` and the fork's job flags
 
 | YAML field | Flag | Default | Description |
 |---|---|---|---|
-| `oidc_issuers` | `--oidc-issuers` | required | List of `issuer`, `audiences`, and `jwksURL` (JSON on the CLI); an issuer without `audiences` accepts a token of any of its clients |
-| `oidc_username_claim` | `--oidc-username-claim` | `email` | |
-| `oidc_groups_claim` | `--oidc-groups-claim` | `groups` | empty gives people no groups |
-| `oidc_username_prefix`, `oidc_groups_prefix` | `--oidc-username-prefix`, `--oidc-groups-prefix` | empty | as the API server's flags of the same names |
-| `machine_audience` | `--machine-audience` | `kagent` | |
-| `machine_caller` | `--machine-caller` | none | `<namespace>/<name>`, repeatable |
-| `session_reader` | `--session-reader` | none | `<namespace>/<name>`, not also a machine caller |
-| `token_review_cache_ttl` | `--token-review-cache-ttl` | `10s` | |
-| `authorization_mode` | `--authorization-mode` | `kubernetes` | or `noop` |
-| `namespace_selector`, `include_namespace` | `--namespace-selector`, `--include-namespace` | empty | |
-| `authorization_decision_ttl` | `--authorization-decision-ttl` | `10s` | |
-| `egress_credentials` | `--egress-credentials` | none | List of credential bindings (JSON on the CLI) ([egress credentials](docs/egress-credentials.md)) |
+| `oidcIssuers` | `--oidc-issuers` | required | List of `issuer`, `audiences`, and `jwksURL` (JSON on the CLI); an issuer without `audiences` accepts a token of any of its clients |
+| `oidcUsernameClaim` | `--oidc-username-claim` | `email` | |
+| `oidcGroupsClaim` | `--oidc-groups-claim` | `groups` | empty gives people no groups |
+| `oidcUsernamePrefix`, `oidcGroupsPrefix` | `--oidc-username-prefix`, `--oidc-groups-prefix` | empty | as the API server's flags of the same names |
+| `machineAudience` | `--machine-audience` | `kagent` | |
+| `machineCallers` | `--machine-caller` | none | `<namespace>/<name>`, repeatable |
+| `sessionReader` | `--session-reader` | none | `<namespace>/<name>`, not also a machine caller |
+| `tokenReviewCacheTtl` | `--token-review-cache-ttl` | `10s` | |
+| `authorizationMode` | `--authorization-mode` | `kubernetes` | or `noop` |
+| `namespaceSelector`, `includeNamespaces` | `--namespace-selector`, `--include-namespace` | empty | |
+| `authorizationDecisionTtl` | `--authorization-decision-ttl` | `10s` | |
+| `egressCredentials` | `--egress-credentials` | none | List of credential bindings (JSON on the CLI) ([egress credentials](docs/egress-credentials.md)) |
 | (file selector) | `--extensions-config` | `/etc/kagent-extensions/extensions.yaml` | extensions configuration |
 | `config` | `--config` | `/etc/kagent/controller.yaml` | the kagent chart's controller configuration |
-| `check_config` | `--check-config` | `false` | validate the configuration, the files it names and the flags, then exit |
-| `log_level` | `--log-level` | `logging.level` from controller.yaml | |
-| `chart_release` | `--chart-release` | required unless skew is allowed | the kagent chart release the controller runs under |
-| `allow_version_skew` | `--allow-version-skew` | `false` | run under a kagent chart of another release |
+| `checkConfig` | `--check-config` | `false` | validate the configuration, the files it names and the flags, then exit |
+| `logLevel` | `--log-level` | `logging.level` from controller.yaml | |
+| `chartRelease` | `--chart-release` | required unless skew is allowed | the kagent chart release the controller runs under |
+| `allowVersionSkew` | `--allow-version-skew` | `false` | run under a kagent chart of another release |
 
 The controller's ServiceAccount needs `create` on `tokenreviews` and
 `subjectaccessreviews`, and `list` on `namespaces` when it ranges over a
@@ -146,8 +148,8 @@ The binary is the kagent controller of one fork release, `FORK_VERSION`, and
 runs only under the kagent chart of that release: the chart's Deployment,
 CRDs and configuration are written for its own controller, and the controller
 migrates the database at start. The chart names no release to its controller,
-so the installation sets `chart_release`. At start the binary compares it
-with `FORK_VERSION` and requires a match. Set `allow_version_skew: true` to
+so the installation sets `chartRelease`. At start the binary compares it
+with `FORK_VERSION` and requires a match. Set `allowVersionSkew: true` to
 test a different release.
 
 ## Seams it relies on

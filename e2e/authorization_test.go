@@ -95,7 +95,7 @@ func TestAuthorization(t *testing.T) {
 		OidcIssuers: []*configv1.OIDCIssuer{{
 			Issuer: testIssuer, Audiences: []string{"e2e-ui", testAudience}, JwksUrl: keysURL,
 		}},
-		MachineCaller:   []string{env.namespace + "/" + machineAccount, env.namespace + "/" + deleterAccount},
+		MachineCallers:  []string{env.namespace + "/" + machineAccount, env.namespace + "/" + deleterAccount},
 		SessionReader:   env.namespace + "/" + readerAccount,
 		MachineAudience: new(machineAudience),
 		ChartRelease:    forkRelease(t),
