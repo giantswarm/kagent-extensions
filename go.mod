@@ -3,6 +3,7 @@ module github.com/giantswarm/kagent-extensions
 go 1.27.5
 
 require (
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
@@ -23,7 +24,6 @@ require (
 )
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2 // indirect
 	buf.build/go/protovalidate v1.4.0 // indirect
 	cel.dev/cel-go v0.33.2 // indirect
 	cel.dev/expr v0.25.3 // indirect
@@ -247,7 +247,7 @@ require (
 
 // The fork keeps upstream's module path, so the binary imports upstream's
 // packages by name and the replace swaps in the fork at a pinned commit.
-replace github.com/kagent-dev/kagent/go => github.com/giantswarm/kagent-upstream/go v0.0.0-20261215120139-434d374c06a0
+replace github.com/kagent-dev/kagent/go => github.com/giantswarm/kagent-upstream/go v0.0.0-20261217150853-a76f7e319596
 
 // A dependency's replace lines do not apply to the main module, so the fork's
 // own replace block is copied here and must follow it at every re-pin.

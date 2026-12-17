@@ -1,7 +1,13 @@
 # Changelog
 
-The changes of each release are in its notes on GitHub Releases:
-<https://github.com/giantswarm/kagent-extensions/releases>
+Released versions are recorded in [GitHub Releases](https://github.com/giantswarm/kagent-extensions/releases).
 
-This file is not updated any more: a pull request does not edit it. The
-pull request title is the release note.
+## [Unreleased]
+
+### Changed
+
+- Load authentication, authorization, egress credential bindings and chart release settings from `extensions.yaml` at `/etc/kagent-extensions/extensions.yaml` by default. `--extensions-config` selects the file and explicit flags override its settings.
+
+### Removed
+
+- Remove all `KAGENT_EXTENSIONS_*` environment variable settings.

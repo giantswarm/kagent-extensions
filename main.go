@@ -39,7 +39,7 @@ func run(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkChartRelease(fork, o.chartRelease, o.allowVersionSkew); err != nil {
+	if err := checkChartRelease(fork, o.GetChartRelease(), o.GetAllowVersionSkew()); err != nil {
 		return err
 	}
 	cfg, err := loadControllerConfig(o)
@@ -50,7 +50,7 @@ func run(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if o.checkConfig {
+	if o.GetCheckConfig() {
 		_, err := o.authenticatorConfig()
 		if err != nil {
 			return err
@@ -84,20 +84,20 @@ func run(arguments []string) error {
 // file, and the Secret files it names readable before anything starts.
 func loadControllerConfig(o options) (*configv1.ControllerConfig, error) {
 	cfg := &configv1.ControllerConfig{}
-	if err := config.Load(o.configPath, cfg); err != nil {
+	if err := config.Load(o.GetConfig(), cfg); err != nil {
 		return nil, err
 	}
 	config.DefaultController(cfg)
-	if o.logLevel != "" {
-		cfg.Logging.Level = &o.logLevel
+	if o.LogLevel != nil {
+		cfg.Logging.Level = o.LogLevel
 	}
 	if err := config.Validate(cfg); err != nil {
 		return nil, err
 	}
 	if cfg.GetServer().GetAuth().GetServiceAccount() != nil {
-		return nil, errors.New("server.auth.serviceAccount is set: the controller would verify ServiceAccount tokens before this binary's authenticator and admit any ServiceAccount; leave it unset and name machine callers with --machine-caller")
+		return nil, errors.New("server.auth.serviceAccount is set: the controller would verify ServiceAccount tokens before this binary's authenticator and admit any ServiceAccount; leave it unset and name machine callers in extensions.yaml")
 	}
-	config.ResolveControllerPaths(cfg, o.configPath)
+	config.ResolveControllerPaths(cfg, o.GetConfig())
 	paths := []string{cfg.GetDatabase().GetReadWrite().GetUrlFile(), cfg.GetPush().GetSigningPrivateKeyFile()}
 	// The owner login is unused when migrations are skipped, and its Secret may not be mounted.
 	if !cfg.GetDatabase().GetSkipMigrations() {
@@ -139,7 +139,7 @@ func build(o options, clientset kubernetes.Interface, watchNamespaces []string) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("configure the authenticator: %w", err)
 	}
-	if o.authorizationMode == authorizationModeNoop {
+	if o.GetAuthorizationMode() == authorizationModeNoop {
 		return authenticator, auth.NoopAuthorizer{}, nil
 	}
 	authorizerConfig, err := o.authorizerConfig(watchNamespaces)

@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -11,6 +12,16 @@ import (
 	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+func parseCredentials(raw string) (*CredentialCompiler, error) {
+	var credentials []Credential
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&credentials); err != nil {
+		return nil, err
+	}
+	return New(credentials)
+}
 
 const (
 	atespace            = "org-acme"
@@ -52,7 +63,7 @@ func header(name, prefix, uri string) *ateapipb.CredentialHeader {
 
 func compile(t *testing.T, raw string, policy *ateapipb.EgressPolicy) *ateapipb.EgressPolicy {
 	t.Helper()
-	credentials, err := Parse(raw)
+	credentials, err := parseCredentials(raw)
 	require.NoError(t, err)
 	require.NoError(t, credentials.Compile(t.Context(), egresspolicy.Input{Atespace: atespace}, policy))
 	requireUniqueHeaders(t, policy)
@@ -143,7 +154,7 @@ func TestCompileGatewayTargets(t *testing.T) {
 		"path-scoped entry":       {raw: `[{"origin": "https://mcp.example.com", "pathPrefix": "/mcp/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/mcp/api"}]`, scoped: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			credentials, err := Parse(test.raw)
+			credentials, err := parseCredentials(test.raw)
 			require.NoError(t, err)
 			policy := granted("mcp.example.com")
 			require.NoError(t, credentials.Compile(t.Context(), input, policy))
@@ -188,7 +199,7 @@ func TestCredentialURINamesNoPersonOrSession(t *testing.T) {
 }
 
 func TestParseCanonicalizes(t *testing.T) {
-	credentials, err := Parse(`[{"origin": "https://GitHub.com.", "header": "X-Forge-Token", "uri": "ate-secret://muster.giantswarm.io/github/api"},
+	credentials, err := parseCredentials(`[{"origin": "https://GitHub.com.", "header": "X-Forge-Token", "uri": "ate-secret://muster.giantswarm.io/github/api"},
 	  {"origin": "https://git.example.com:8443/", "uri": "ate-secret://muster.giantswarm.io/forge/git"}]`)
 	require.NoError(t, err)
 	require.Equal(t, []Credential{
@@ -228,7 +239,7 @@ func TestParseRefuses(t *testing.T) {
 		"same header twice": `[{"origin": "https://github.com", ` + uri + `},
 		  {"origin": "https://github.com:443", "header": "AUTHORIZATION", "uri": "ate-secret://muster.giantswarm.io/other/git"}]`,
 	} {
-		_, err := Parse(raw)
+		_, err := parseCredentials(raw)
 		require.Error(t, err, name)
 	}
 }

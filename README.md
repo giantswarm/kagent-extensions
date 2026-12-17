@@ -99,35 +99,36 @@ Every check is a `SubjectAccessReview`:
 
 ## Configuration
 
-Each flag can also be set through an environment variable: `--oidc-issuers` is
-`KAGENT_EXTENSIONS_OIDC_ISSUERS`. A flag on the command line wins. A list flag
-given in both places takes the values of both. Everything else the controller
-reads from the kagent chart's configuration file, as the fork's controller
-does; [docs/agent-platform-2.0-values.md](docs/agent-platform-2.0-values.md)
-maps the 1.x settings to the 2.0 ones. The binary refuses a configuration that
-sets `server.auth.serviceAccount`, whose verifier would admit any
-ServiceAccount before this authenticator, and the fork's job flags
-(`--migrate-only`, `--convert-crs`).
+Mount the extensions configuration as `/etc/kagent-extensions/extensions.yaml`,
+or set `--extensions-config` to its path. It uses the kagent controller's
+strict YAML loader and rejects unknown fields. Explicit CLI flags override
+file values. Repeated flags replace the corresponding YAML list and can be
+given multiple times on the command line. The binary reads the kagent
+chart's configuration separately from `/etc/kagent/controller.yaml`. The
+binary refuses `server.auth.serviceAccount` and the fork's job flags
+(`--migrate-only`, `--convert-crs`). See the chart mapping and example in
+[docs/agent-platform-2.0-values.md](docs/agent-platform-2.0-values.md).
 
-| Flag | Default | |
-|---|---|---|
-| `--oidc-issuers` | required | JSON list of `{"issuer", "audiences", "jwksURL"}`; an issuer without `audiences` accepts a token of any of its clients |
-| `--oidc-username-claim` | `email` | |
-| `--oidc-groups-claim` | `groups` | empty gives people no groups |
-| `--oidc-username-prefix`, `--oidc-groups-prefix` | empty | as the API server's flags of the same names |
-| `--machine-audience` | `kagent` | |
-| `--machine-caller` | none | `<namespace>/<name>`, repeatable |
-| `--session-reader` | none | `<namespace>/<name>`, not also a machine caller |
-| `--token-review-cache-ttl` | `10s` | |
-| `--authorization-mode` | `kubernetes` | or `noop` |
-| `--namespace-selector`, `--include-namespace` | empty | |
-| `--authorization-decision-ttl` | `10s` | |
-| `--egress-credentials` | none | JSON list of `{"origin", "pathPrefix", "header", "prefix", "uri"}` ([egress credentials](docs/egress-credentials.md)) |
-| `--config` | `/etc/kagent/controller.yaml` | the kagent chart's controller configuration |
-| `--check-config` | `false` | validate the configuration, the files it names and the flags, then exit |
-| `--log-level` | from the configuration | |
-| `--chart-release` | required | the kagent chart release the controller runs under |
-| `--allow-version-skew` | `false` | run under a kagent chart of another release |
+| YAML field | Flag | Default | Description |
+|---|---|---|---|
+| `oidc_issuers` | `--oidc-issuers` | required | List of `issuer`, `audiences`, and `jwksURL` (JSON on the CLI); an issuer without `audiences` accepts a token of any of its clients |
+| `oidc_username_claim` | `--oidc-username-claim` | `email` | |
+| `oidc_groups_claim` | `--oidc-groups-claim` | `groups` | empty gives people no groups |
+| `oidc_username_prefix`, `oidc_groups_prefix` | `--oidc-username-prefix`, `--oidc-groups-prefix` | empty | as the API server's flags of the same names |
+| `machine_audience` | `--machine-audience` | `kagent` | |
+| `machine_caller` | `--machine-caller` | none | `<namespace>/<name>`, repeatable |
+| `session_reader` | `--session-reader` | none | `<namespace>/<name>`, not also a machine caller |
+| `token_review_cache_ttl` | `--token-review-cache-ttl` | `10s` | |
+| `authorization_mode` | `--authorization-mode` | `kubernetes` | or `noop` |
+| `namespace_selector`, `include_namespace` | `--namespace-selector`, `--include-namespace` | empty | |
+| `authorization_decision_ttl` | `--authorization-decision-ttl` | `10s` | |
+| `egress_credentials` | `--egress-credentials` | none | List of credential bindings (JSON on the CLI) ([egress credentials](docs/egress-credentials.md)) |
+| (file selector) | `--extensions-config` | `/etc/kagent-extensions/extensions.yaml` | extensions configuration |
+| `config` | `--config` | `/etc/kagent/controller.yaml` | the kagent chart's controller configuration |
+| `check_config` | `--check-config` | `false` | validate the configuration, the files it names and the flags, then exit |
+| `log_level` | `--log-level` | `logging.level` from controller.yaml | |
+| `chart_release` | `--chart-release` | required unless skew is allowed | the kagent chart release the controller runs under |
+| `allow_version_skew` | `--allow-version-skew` | `false` | run under a kagent chart of another release |
 
 The controller's ServiceAccount needs `create` on `tokenreviews` and
 `subjectaccessreviews`, and `list` on `namespaces` when it ranges over a
@@ -139,11 +140,9 @@ The binary is the kagent controller of one fork release, `FORK_VERSION`, and
 runs only under the kagent chart of that release: the chart's Deployment,
 CRDs and configuration are written for its own controller, and the controller
 migrates the database at start. The chart names no release to its controller,
-so the installation passes it as `--chart-release`
-(`KAGENT_EXTENSIONS_CHART_RELEASE`). At start the binary compares it with
-`FORK_VERSION`, and stops on a mismatch or without it.
-`--allow-version-skew` (`KAGENT_EXTENSIONS_ALLOW_VERSION_SKEW=true`) runs it
-anyway, for a test of another release.
+so the installation sets `chart_release`. At start the binary compares it
+with `FORK_VERSION` and requires a match. Set `allow_version_skew: true` to
+test a different release.
 
 ## Seams it relies on
 
@@ -161,8 +160,8 @@ A re-pin that drops one of these rows breaks the build of this binary.
 ## End-to-end test
 
 `e2e/` proves the binary against a running kagent installation. It swaps the
-controller Deployment's image for the binary's, sets the binary's
-configuration in its environment, and calls the controller's API port
+controller Deployment's image for the binary's, mounts the extensions
+configuration, and calls the controller's API port
 directly, through a port-forward of its own:
 
 - identity headers alone are refused, and change nothing beside a token;

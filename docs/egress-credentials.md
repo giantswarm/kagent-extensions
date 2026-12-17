@@ -25,7 +25,8 @@ this binary's entry is skipped.
 
 ## Configuration
 
-`--egress-credentials` (`KAGENT_EXTENSIONS_EGRESS_CREDENTIALS`) is a JSON list.
+Set `egress_credentials` to a list in `extensions.yaml`. The
+`--egress-credentials` flag takes a JSON list and replaces the file list.
 The field names are kagent's `egress.Credential`. `pathPrefix` exists on this
 line only: kagent v1.0.1 has no path scope, and the fork carries it
 (`feat(egress): compile path-scoped credential replacements`) on Substrate's
@@ -35,7 +36,7 @@ agent-substrate/substrate#2541.
 | Field | | |
 |---|---|---|
 | `origin` | required | an exact HTTPS origin with a DNS host: `https://api.github.com`, port 443 unless given |
-| `pathPrefix` | optional | limits the header to request paths under it, such as `/api/`; for each header the gateway applies the longest matching prefix before the origin-wide header |
+| `path_prefix` | optional | limits the header to request paths under it, such as `/api/`; for each header the gateway applies the longest matching prefix before the origin-wide header |
 | `header` | `Authorization` | compared case-insensitively |
 | `prefix` | empty | put before the fetched value verbatim, such as `"Bearer "` |
 | `uri` | required | `ate-secret://<provider>/<path>`, the credential the gateway fetches |
@@ -43,22 +44,32 @@ agent-substrate/substrate#2541.
 The binary refuses an entry that kagent would refuse after the compiler ran,
 and a URI of the Kubernetes Secret provider (`k8s.io`), a URI with user
 information, a query or a fragment, an HTTP or wildcard origin, and two entries
-for the same header on the same origin and path prefix. Without the flag, no
-compiler is registered.
+for the same header on the same origin and path prefix. An empty list leaves the compiler unregistered.
 
-agent-platform does not render the list yet. It is to derive it from
+Render the list from
 `workspace-manager.providers`, the same provider instances it lists in muster's `credentialProvider.releasable`. muster
 answers `ate-secret://<authority>/<instance>/git` with the git credential
 already encoded for Basic, and `.../api` with the bare token:
 
-```json
-[
-  {"origin": "https://github.com", "prefix": "Basic ", "uri": "ate-secret://muster.giantswarm.io/github/git"},
-  {"origin": "https://api.github.com", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/github/api"},
-  {"origin": "https://gitlab.example.com", "prefix": "Basic ", "uri": "ate-secret://muster.giantswarm.io/gitlab/git"},
-  {"origin": "https://gitlab.example.com", "pathPrefix": "/api/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/gitlab/api"},
-  {"origin": "https://chatgpt.com", "pathPrefix": "/backend-api/codex/", "prefix": "Bearer ", "uri": "ate-secret://muster.giantswarm.io/chatgpt/api"}
-]
+```yaml
+egress_credentials:
+  - origin: https://github.com
+    prefix: "Basic "
+    uri: ate-secret://muster.giantswarm.io/github/git
+  - origin: https://api.github.com
+    prefix: "Bearer "
+    uri: ate-secret://muster.giantswarm.io/github/api
+  - origin: https://gitlab.example.com
+    prefix: "Basic "
+    uri: ate-secret://muster.giantswarm.io/gitlab/git
+  - origin: https://gitlab.example.com
+    path_prefix: /api/
+    prefix: "Bearer "
+    uri: ate-secret://muster.giantswarm.io/gitlab/api
+  - origin: https://chatgpt.com
+    path_prefix: /backend-api/codex/
+    prefix: "Bearer "
+    uri: ate-secret://muster.giantswarm.io/chatgpt/api
 ```
 
 The path scopes have two users. GitLab serves git (Basic) and its API (Bearer)

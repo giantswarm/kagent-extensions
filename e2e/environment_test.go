@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/protobuf/encoding/protojson"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -34,6 +34,8 @@ import (
 	"k8s.io/utils/ptr"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
+
+	configv1 "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1"
 )
 
 const (
@@ -201,26 +203,39 @@ func podReady(pod *corev1.Pod) bool {
 	})
 }
 
-// runBinary runs the controller Deployment on the binary's image with values
-// added to its environment, and restores the image and the environment when
-// the test ends, waiting out both rollouts.
-func (e *environment) runBinary(t *testing.T, values map[string]string) {
+func (e *environment) runBinary(t *testing.T, settings *configv1.ExtensionsConfig) {
 	t.Helper()
-	index := slices.IndexFunc(e.controller.Spec.Template.Spec.Containers, func(container corev1.Container) bool { return container.Name == controllerName })
+	podSpec := e.controller.Spec.Template.Spec
+	index := slices.IndexFunc(podSpec.Containers, func(container corev1.Container) bool { return container.Name == controllerName })
 	require.NotEqual(t, -1, index, "the controller Deployment has no %q container", controllerName)
-	original := e.controller.Spec.Template.Spec.Containers[index]
-	env := slices.DeleteFunc(slices.Clone(original.Env), func(variable corev1.EnvVar) bool {
-		_, replaced := values[variable.Name]
-		return replaced
-	})
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		env = append(env, corev1.EnvVar{Name: name, Value: values[name]})
-	}
+	original := podSpec.Containers[index]
+	raw, err := protojson.Marshal(settings)
+	require.NoError(t, err)
+	configMaps := e.clientset.CoreV1().ConfigMaps(e.namespace)
+	configMap, err := configMaps.Create(t.Context(), &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "kagent-extensions-e2e-"},
+		Data:       map[string]string{"extensions.yaml": string(raw)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		e.rollController(t, index, original.Image, original.Env)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		require.NoError(t, configMaps.Delete(ctx, configMap.Name, metav1.DeleteOptions{}))
+	})
+	volumes := append(slices.Clone(podSpec.Volumes), corev1.Volume{
+		Name:         configMap.Name,
+		VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: configMap.Name}}},
+	})
+	replacement := *original.DeepCopy()
+	replacement.Image = e.image
+	replacement.VolumeMounts = append(replacement.VolumeMounts, corev1.VolumeMount{
+		Name: configMap.Name, MountPath: "/etc/kagent-extensions", ReadOnly: true,
+	})
+	t.Cleanup(func() {
+		e.rollController(t, index, original, podSpec.Volumes)
 		e.releaseControllerFields(t)
 	})
-	e.rollController(t, index, e.image, env)
+	e.rollController(t, index, replacement, volumes)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("controller log:\n%s", e.controllerLog())
@@ -247,7 +262,7 @@ func (e *environment) controllerLog() string {
 	return strings.Join(logs, "\n")
 }
 
-func (e *environment) rollController(t *testing.T, index int, image string, env []corev1.EnvVar) {
+func (e *environment) rollController(t *testing.T, index int, container corev1.Container, volumes []corev1.Volume) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), rolloutTimeout)
 	defer cancel()
@@ -256,8 +271,8 @@ func (e *environment) rollController(t *testing.T, index int, image string, env 
 	require.NoError(t, err)
 	current, err := deployments.Get(ctx, e.controller.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	current.Spec.Template.Spec.Containers[index].Image = image
-	current.Spec.Template.Spec.Containers[index].Env = env
+	current.Spec.Template.Spec.Containers[index] = container
+	current.Spec.Template.Spec.Volumes = volumes
 	updated, err := deployments.Update(ctx, current, metav1.UpdateOptions{FieldManager: fieldManager})
 	require.NoError(t, err)
 	if updated.Generation == current.Generation {
@@ -281,11 +296,11 @@ func (e *environment) rollController(t *testing.T, index int, image string, env 
 		}
 		return true, nil
 	})
-	require.NoError(t, err, "the controller did not roll out on %s: %s", image, e.controllerPodProblems())
+	require.NoError(t, err, "the controller did not roll out on %s: %s", container.Image, e.controllerPodProblems())
 }
 
 // releaseControllerFields drops the suite's entry from the controller
-// Deployment's managed fields once the image and environment are restored, so
+// Deployment's managed fields once the image and volumes are restored, so
 // the fields return to the release that renders them and nothing reads the
 // Deployment as patched outside its release.
 func (e *environment) releaseControllerFields(t *testing.T) {

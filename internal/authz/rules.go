@@ -78,6 +78,13 @@ var rules = map[string]rule{
 	"Memory":       {},
 }
 
+// Inventory without an RBAC mapping stays hidden from reviewed callers.
+var unmappedInventory = map[string]struct{}{
+	"SubstrateActor":         {},
+	"SubstrateActorTemplate": {},
+	"SubstrateWorker":        {},
+}
+
 // workerPoolsResource is Substrate's WorkerPool.
 var workerPoolsResource = schema.GroupResource{Group: atev1.GroupVersion.Group, Resource: "workerpools"}
 

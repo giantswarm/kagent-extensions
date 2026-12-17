@@ -489,6 +489,11 @@ func TestScopeOfRecordsWithoutRBAC(t *testing.T) {
 	scope, err = authorizer.Scope(ctx, alice.p, auth.VerbList, allCreatorsType)
 	require.NoError(t, err)
 	require.Equal(t, authorization.ScopeNone, scope.Kind)
+	for _, resource := range []string{"SubstrateActor", "SubstrateActorTemplate", "SubstrateWorker"} {
+		scope, err = authorizer.Scope(ctx, alice.p, auth.VerbList, resource)
+		require.NoError(t, err)
+		require.Equal(t, authorization.ScopeNone, scope.Kind)
+	}
 	_, err = authorizer.Scope(ctx, alice.p, auth.VerbList, "Widget")
 	require.ErrorContains(t, err, `unknown resource type "Widget"`)
 	require.Empty(t, reviews.sent())

@@ -1,6 +1,6 @@
 // Package e2e proves the binary's authenticator and authorizer against a
 // running kagent installation: it swaps the controller's image for the
-// binary's, configures it through its environment, and calls the controller
+// binary's, mounts its extensions configuration, and calls the controller
 // API directly, past any edge, as people, machines and the session reader.
 package e2e
 
@@ -31,6 +31,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
+
+	configv1 "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1"
 )
 
 const (
@@ -89,15 +91,15 @@ func TestAuthorization(t *testing.T) {
 	signer := newSigner(t)
 	keysURL := env.serveKeys(t, signer.keySet(t))
 	env.grantFixtures(t)
-	env.runBinary(t, map[string]string{
-		"KAGENT_EXTENSIONS_OIDC_ISSUERS":     issuersFlag(t, keysURL),
-		"KAGENT_EXTENSIONS_MACHINE_CALLER":   env.namespace + "/" + machineAccount + "," + env.namespace + "/" + deleterAccount,
-		"KAGENT_EXTENSIONS_SESSION_READER":   env.namespace + "/" + readerAccount,
-		"KAGENT_EXTENSIONS_MACHINE_AUDIENCE": machineAudience,
-		// The cluster runs the chart of the release the binary is built on.
-		"KAGENT_EXTENSIONS_CHART_RELEASE": forkRelease(t),
-		// The authenticator names why it refused a caller at debug level.
-		"KAGENT_EXTENSIONS_LOG_LEVEL": "debug",
+	env.runBinary(t, &configv1.ExtensionsConfig{
+		OidcIssuers: []*configv1.OIDCIssuer{{
+			Issuer: testIssuer, Audiences: []string{"e2e-ui", testAudience}, JwksUrl: keysURL,
+		}},
+		MachineCaller:   []string{env.namespace + "/" + machineAccount, env.namespace + "/" + deleterAccount},
+		SessionReader:   env.namespace + "/" + readerAccount,
+		MachineAudience: new(machineAudience),
+		ChartRelease:    forkRelease(t),
+		LogLevel:        new("debug"),
 	})
 	conn := env.controllerConn(t)
 	harnesses := apiv1.NewHarnessServiceClient(conn)
@@ -345,15 +347,6 @@ func allCreatorsSessions(t *testing.T, ctx context.Context, sessions apiv1.Sessi
 		}
 		page = &apiv1.PageRequest{PageToken: next}
 	}
-}
-
-func issuersFlag(t *testing.T, keysURL string) string {
-	t.Helper()
-	issuers, err := json.Marshal([]map[string]any{{
-		"issuer": testIssuer, "audiences": []string{"e2e-ui", testAudience}, "jwksURL": keysURL,
-	}})
-	require.NoError(t, err)
-	return string(issuers)
 }
 
 func withBearer(ctx context.Context, token string) context.Context {

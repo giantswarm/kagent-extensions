@@ -6,7 +6,6 @@ package egress
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -60,17 +59,6 @@ type hostPort struct {
 }
 
 var _ egresspolicy.Compiler = (*CredentialCompiler)(nil)
-
-// Parse reads a JSON list of credentials and validates every entry.
-func Parse(raw string) (*CredentialCompiler, error) {
-	var credentials []Credential
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&credentials); err != nil {
-		return nil, err
-	}
-	return New(credentials)
-}
 
 // New validates credentials and returns their compiler. Two entries may not
 // replace the same header on the same origin and path prefix.

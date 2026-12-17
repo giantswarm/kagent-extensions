@@ -2,9 +2,10 @@
 
 ## Layout
 
-- `main.go`, `config.go`: flags (and their `KAGENT_EXTENSIONS_*` environment
-  variables), the kagent configuration file, and the wiring of the
-  authenticator, the authorizer and the egress compiler into `app.Options`.
+- `main.go`, `config.go`: the two configuration files, CLI overrides, and
+  wiring into `app.Options`.
+- `proto/kagent/extensions/config/v1`: the extensions configuration schema.
+  Generated Go types live in `internal/config/gen`.
 - `internal/authn`: identifies the caller from its bearer token, and decides
   the subject the call is reviewed as.
 - `internal/authz`: answers the controller's checks and collection reads with
@@ -14,6 +15,15 @@
 - `e2e/`: runs the binary as an installation's controller (see the README).
 
 `GLOSSARY.md` explains the terms used in the code and docs.
+
+## Protobuf generation
+
+With Buf and `protoc-gen-go` v1.36.12 on PATH, run from the repository root.
+
+```sh
+(cd proto && buf lint && buf generate)
+goimports -local github.com/giantswarm/kagent-extensions -w internal/config/gen
+```
 
 ## Tests
 

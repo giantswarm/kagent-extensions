@@ -21,11 +21,11 @@ import (
 
 // forkResourceTypes reads the resource types the pinned fork's services pass
 // to the authorizer: every auth.Resource{Type: ...} literal and the type of
-// every kubecrud.NewService, outside tests. A type held in a variable or a
+// every kubecrud.NewService and inventoryauth.CollectionMatcher, outside tests. A type held in a variable or a
 // field is reached through one of those.
 func forkResourceTypes(t *testing.T) []string {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/kagent-dev/kagent/go").Output()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/kagent-dev/kagent/go").Output()
 	require.NoError(t, err)
 	root := strings.TrimSpace(string(out))
 	kinds := stringConstants(t, filepath.Join(root, "api", "v1alpha3"))
@@ -56,6 +56,9 @@ func forkResourceTypes(t *testing.T) []string {
 				case *ast.CallExpr:
 					if selector, ok := node.Fun.(*ast.SelectorExpr); ok && isIdent(selector.X, "kubecrud") && selector.Sel.Name == "NewService" && len(node.Args) > 0 {
 						expr = node.Args[len(node.Args)-1]
+					}
+					if selector, ok := node.Fun.(*ast.SelectorExpr); ok && isIdent(selector.X, "inventoryauth") && selector.Sel.Name == "CollectionMatcher" && len(node.Args) == 4 {
+						expr = node.Args[2]
 					}
 				}
 				if value, ok := resolveString(expr, constants, imported); ok {
@@ -145,7 +148,13 @@ func isIdent(expr ast.Expr, name string) bool {
 // authorize, so that a re-pin that adds one fails here instead of refusing
 // every call to it, and one that drops a type drops its rule.
 func TestRulesFollowTheFork(t *testing.T) {
-	got := slices.Sorted(maps.Keys(rules))
+	got := slices.Collect(maps.Keys(rules))
+	for resource := range unmappedInventory {
+		_, err := ruleOf(resource)
+		require.Error(t, err)
+		got = append(got, resource)
+	}
+	slices.Sort(got)
 	require.Equal(t, forkResourceTypes(t), got)
 }
 

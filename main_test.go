@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/kagent-extensions/internal/authn"
+	extensionsv1 "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1"
 	"github.com/giantswarm/kagent-extensions/internal/egress"
 )
 
@@ -67,7 +68,7 @@ var ownOptions = []string{"Authorizer", "EgressPolicyCompilers"}
 // app.Options field this binary does not, so a re-pin cannot drop one, or when
 // this binary sets one beyond its own.
 func TestOptionsFollowTheForkController(t *testing.T) {
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", forkModule).Output()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", forkModule).Output()
 	require.NoError(t, err)
 	path := filepath.Join(strings.TrimSpace(string(out)), forkControllerFile)
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
@@ -128,7 +129,7 @@ func database(t *testing.T) string {
 }
 
 func TestLoadControllerConfig(t *testing.T) {
-	cfg, err := loadControllerConfig(options{configPath: writeConfig(t, database(t)+"kubernetes: {namespace: kagent, watchNamespaces: [org-acme, public-agents]}"), logLevel: "debug"})
+	cfg, err := loadControllerConfig(options{&extensionsv1.ExtensionsConfig{Config: new(writeConfig(t, database(t)+"kubernetes: {namespace: kagent, watchNamespaces: [org-acme, public-agents]}")), LogLevel: new("debug")}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"org-acme", "public-agents"}, cfg.GetKubernetes().GetWatchNamespaces())
 	require.Equal(t, "debug", cfg.GetLogging().GetLevel(), "--log-level overrides the file")
@@ -139,11 +140,11 @@ func TestLoadControllerConfigRefuses(t *testing.T) {
 		// Upstream's ServiceAccount provider would answer ServiceAccount tokens
 		// before this binary's allowlist.
 		"service account authentication": {database(t) + "server: {auth: {serviceAccount: {authority: kagent}}}", "server.auth.serviceAccount is set"},
-		"unknown field":                  {database(t) + "loging: {}", "loging"},
+		unknownFieldError:                {database(t) + "loging: {}", "loging"},
 		"missing database secret":        {"database: {readWrite: {urlFile: /nonexistent/url, role: kagent}, skipMigrations: true}", "/nonexistent/url"},
 		"no database":                    {"{}", "database.read_write"},
 	} {
-		_, err := loadControllerConfig(options{configPath: writeConfig(t, test.content)})
+		_, err := loadControllerConfig(options{&extensionsv1.ExtensionsConfig{Config: new(writeConfig(t, test.content))}})
 		require.ErrorContains(t, err, test.reason, name)
 	}
 }

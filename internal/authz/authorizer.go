@@ -215,6 +215,9 @@ func (a *Authorizer) Scope(ctx context.Context, _ auth.Principal, verb auth.Verb
 	default:
 		return none, nil
 	}
+	if _, unmapped := unmappedInventory[resourceType]; unmapped {
+		return none, nil
+	}
 	r, err := ruleOf(resourceType)
 	if err != nil {
 		return authorization.AuthorizationScope{}, err
