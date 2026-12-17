@@ -48,7 +48,7 @@ func TestCheckChartRelease(t *testing.T) {
 		require.NoError(t, checkChartRelease(fork, imageTag, false), imageTag)
 	}
 	for imageTag, reason := range map[string]string{
-		"":                   "IMAGE_TAG is not set",
+		"":                   "--chart-release is not set",
 		"1.24.7":             "the kagent chart is release 1.24.7 but this binary is built on fork release 1.24.6",
 		"1.24.6-rc.1":        "the kagent chart is release 1.24.6-rc.1",
 		"1.24.7-r588f3d76t1": "the kagent chart is release 1.24.7-r588f3d76t1",

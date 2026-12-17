@@ -4,6 +4,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -16,91 +19,138 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// forkAuthorizerFile is the fork's own Kubernetes authorizer, whose tables
-// name every resource type the fork's services authorize at the pinned
-// commit.
-const forkAuthorizerFile = "core/pkg/auth/kubernetes.go"
-
-// forkResourceTypes reads the fork's tables: the Kubernetes resource of each
-// object type, the owner-scoped types, and the every-creator Sessions type.
-func forkResourceTypes(t *testing.T) (objects map[string]string, ownerScoped []string, allCreators string) {
+// forkResourceTypes reads the resource types the pinned fork's services pass
+// to the authorizer: every auth.Resource{Type: ...} literal and the type of
+// every kubecrud.NewService and inventoryauth.CollectionMatcher, outside tests. A type held in a variable or a
+// field is reached through one of those.
+func forkResourceTypes(t *testing.T) []string {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/kagent-dev/kagent/go").Output()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/kagent-dev/kagent/go").Output()
 	require.NoError(t, err)
-	path := filepath.Join(strings.TrimSpace(string(out)), forkAuthorizerFile)
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-	require.NoError(t, err, "the fork no longer carries %s: list its resource types by hand", forkAuthorizerFile)
-
-	objects = map[string]string{}
-	unquote := func(expr ast.Expr) string {
-		literal, ok := expr.(*ast.BasicLit)
-		require.True(t, ok, "expected a string literal, got %T", expr)
-		value, err := strconv.Unquote(literal.Value)
-		require.NoError(t, err)
-		return value
+	root := strings.TrimSpace(string(out))
+	kinds := stringConstants(t, filepath.Join(root, "api", "v1alpha3"))
+	imported := map[string]map[string]string{
+		"v1alpha3":       kinds,
+		"kagentv1alpha3": kinds,
+		"auth":           stringConstants(t, filepath.Join(root, "core", "pkg", "auth")),
 	}
-	for _, declaration := range file.Decls {
-		general, ok := declaration.(*ast.GenDecl)
-		if !ok {
+
+	found := map[string]bool{}
+	err = filepath.WalkDir(filepath.Join(root, "core"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() || entry.Name() == "testdata" {
+			return err
+		}
+		constants := stringConstants(t, path)
+		for _, file := range parseDir(t, path) {
+			ast.Inspect(file, func(node ast.Node) bool {
+				var expr ast.Expr
+				switch node := node.(type) {
+				case *ast.CompositeLit:
+					if selector, ok := node.Type.(*ast.SelectorExpr); ok && isIdent(selector.X, "auth") && selector.Sel.Name == "Resource" {
+						for _, element := range node.Elts {
+							if pair, ok := element.(*ast.KeyValueExpr); ok && isIdent(pair.Key, "Type") {
+								expr = pair.Value
+							}
+						}
+					}
+				case *ast.CallExpr:
+					if selector, ok := node.Fun.(*ast.SelectorExpr); ok && isIdent(selector.X, "kubecrud") && selector.Sel.Name == "NewService" && len(node.Args) > 0 {
+						expr = node.Args[len(node.Args)-1]
+					}
+					if selector, ok := node.Fun.(*ast.SelectorExpr); ok && isIdent(selector.X, "inventoryauth") && selector.Sel.Name == "CollectionMatcher" && len(node.Args) == 4 {
+						expr = node.Args[2]
+					}
+				}
+				if value, ok := resolveString(expr, constants, imported); ok {
+					found[value] = true
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	types := slices.Sorted(maps.Keys(found))
+	require.NotEmpty(t, types, "no auth.Resource literal found under %s/core", root)
+	return types
+}
+
+func parseDir(t *testing.T, dir string) []*ast.File {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var files []*ast.File
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
-		for _, spec := range general.Specs {
-			value, ok := spec.(*ast.ValueSpec)
-			if !ok || len(value.Values) != 1 {
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, entry.Name()), nil, 0)
+		require.NoError(t, err)
+		files = append(files, file)
+	}
+	return files
+}
+
+// stringConstants are the package-level string constants and variables of
+// the package in dir.
+func stringConstants(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	constants := map[string]string{}
+	for _, file := range parseDir(t, dir) {
+		for _, declaration := range file.Decls {
+			general, ok := declaration.(*ast.GenDecl)
+			if !ok {
 				continue
 			}
-			switch value.Names[0].Name {
-			case "kubernetesResources":
-				for _, element := range value.Values[0].(*ast.CompositeLit).Elts {
-					entry := element.(*ast.KeyValueExpr)
-					for _, field := range entry.Value.(*ast.CompositeLit).Elts {
-						if field := field.(*ast.KeyValueExpr); field.Key.(*ast.Ident).Name == "Resource" {
-							objects[unquote(entry.Key)] = unquote(field.Value)
+			for _, spec := range general.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok || len(value.Names) != len(value.Values) {
+					continue
+				}
+				for i, name := range value.Names {
+					if literal, ok := value.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING {
+						if unquoted, err := strconv.Unquote(literal.Value); err == nil {
+							constants[name.Name] = unquoted
 						}
 					}
 				}
-			case "permittedResources":
-				for _, element := range value.Values[0].(*ast.CompositeLit).Elts {
-					ownerScoped = append(ownerScoped, unquote(element.(*ast.KeyValueExpr).Key))
-				}
-			case "allCreatorsResource":
-				allCreators = unquote(value.Values[0])
 			}
 		}
 	}
-	require.NotEmpty(t, objects, "kubernetesResources not found in %s", forkAuthorizerFile)
-	require.NotEmpty(t, ownerScoped, "permittedResources not found in %s", forkAuthorizerFile)
-	require.NotEmpty(t, allCreators, "allCreatorsResource not found in %s", forkAuthorizerFile)
-	return objects, ownerScoped, allCreators
+	return constants
 }
 
-// The rules name exactly the resource types the pinned fork authorizes, each
-// reviewed as the fork reviews it, so that a re-pin that adds or moves one
-// fails here instead of refusing every call to it.
+// resolveString resolves a string literal, a constant of the package itself, or
+// a constant of an imported package named by its identifier in imported.
+func resolveString(expr ast.Expr, constants map[string]string, imported map[string]map[string]string) (string, bool) {
+	switch expr := expr.(type) {
+	case *ast.BasicLit:
+		value, err := strconv.Unquote(expr.Value)
+		return value, err == nil
+	case *ast.Ident:
+		value, ok := constants[expr.Name]
+		return value, ok
+	case *ast.SelectorExpr:
+		if pkg, ok := expr.X.(*ast.Ident); ok {
+			value, ok := imported[pkg.Name][expr.Sel.Name]
+			return value, ok
+		}
+	}
+	return "", false
+}
+
+func isIdent(expr ast.Expr, name string) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name == name
+}
+
+// The rules name exactly the resource types the pinned fork's services
+// authorize, so that a re-pin that adds one fails here instead of refusing
+// every call to it, and one that drops a type drops its rule.
 func TestRulesFollowTheFork(t *testing.T) {
-	objects, ownerScoped, allCreators := forkResourceTypes(t)
-
-	var want []string
-	for resourceType, resource := range objects {
-		want = append(want, resourceType)
-		require.Contains(t, rules, resourceType)
-		require.Equal(t, resource, rules[resourceType].object.Resource, resourceType)
-	}
-	for _, resourceType := range ownerScoped {
-		want = append(want, resourceType)
-		require.Contains(t, rules, resourceType)
-		require.True(t, rules[resourceType].object.Empty(), resourceType)
-	}
-	want = append(want, allCreators)
-	require.Equal(t, sessionsResource, rules[allCreators].clusterWide)
-
-	var got []string
-	for resourceType := range rules {
-		got = append(got, resourceType)
-	}
-	slices.Sort(want)
+	got := slices.Collect(maps.Keys(rules))
 	slices.Sort(got)
-	require.Equal(t, want, got)
+	require.Equal(t, forkResourceTypes(t), got)
 }
 
 func TestRuleCheck(t *testing.T) {
@@ -137,7 +187,8 @@ func TestRuleCollection(t *testing.T) {
 		agentType:        collectionPerNamespace,
 		"PromptTemplate": collectionPerNamespace,
 		sessionType:      collectionAll,
-		"Substrate":      collectionAll,
+		memoryType:       collectionAll,
+		"SystemSummary":  collectionNone,
 		allCreatorsType:  collectionNone,
 	} {
 		r, err := ruleOf(resourceType)

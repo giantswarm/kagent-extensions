@@ -16,10 +16,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+
+	"github.com/giantswarm/kagent-extensions/internal/authn"
 )
 
 const (
 	checkpointType       = "Checkpoint"
+	memoryType           = "Memory"
 	machineUser          = "system:serviceaccount:agent-platform:workspace-manager"
 	readerUser           = "system:serviceaccount:agent-platform:klaus-gateway"
 	sessionID            = "0b9a7f0e-6a0c-4d38-9a1e-8c4f2f0b4a11"
@@ -144,18 +147,18 @@ func (s reviewedSession) ReviewedAs() (string, []string, error) {
 // reviewed groups beside system:authenticated.
 func person(groups ...string) reviewedSession {
 	return reviewedSession{
-		p:    auth.Principal{User: auth.User{ID: aliceEmail}, Claims: map[string]any{"email": aliceEmail}},
+		p:    auth.Principal{ID: aliceEmail, Claims: map[string]any{"email": aliceEmail}},
 		user: aliceReviewed, groups: append([]string{authenticatedGroup}, groups...),
 	}
 }
 
 func machine() reviewedSession {
 	groups := []string{authenticatedGroup, serviceAccountsGroup}
-	return reviewedSession{p: auth.Principal{User: auth.User{ID: machineUser, Groups: groups, Kubernetes: true}}, user: machineUser, groups: groups}
+	return reviewedSession{p: auth.Principal{ID: machineUser}, user: machineUser, groups: groups}
 }
 
 func reader() auth.Principal {
-	return auth.Principal{User: auth.User{ID: readerUser, Groups: []string{serviceAccountsGroup}, Kubernetes: true}}
+	return authn.ReaderPrincipal(readerUser, []string{serviceAccountsGroup})
 }
 
 func as(ctx context.Context, session reviewedSession) context.Context {
@@ -179,7 +182,7 @@ func TestCheckReviewsTheSessionsSubject(t *testing.T) {
 	authorizer := newAuthorizer(t, reviews, nil, nil)
 	alice := person(orgACMEReviewed)
 	ctx := as(t.Context(), alice)
-	mallory := auth.Principal{User: auth.User{ID: "mallory@example.com", Groups: []string{"system:masters"}}}
+	mallory := auth.Principal{ID: "mallory@example.com", Claims: map[string]any{"groups": []string{"system:masters"}}}
 
 	require.NoError(t, authorizer.Check(ctx, mallory, auth.VerbGet, auth.Resource{Type: agentType, Namespace: orgACME, Name: agentName}))
 	err := authorizer.Check(ctx, alice.p, auth.VerbGet, auth.Resource{Type: agentType, Namespace: orgGlobex, Name: agentName})
@@ -235,7 +238,7 @@ func TestCheckAllCreatorsIsAClusterWideList(t *testing.T) {
 // admit it, and the refusal names the verb.
 func TestCheckAllCreatorsDeleteIsAClusterWideDelete(t *testing.T) {
 	const eraserUser = "system:serviceaccount:agent-platform:organization-eraser"
-	eraser := reviewedSession{p: auth.Principal{User: auth.User{ID: eraserUser, Kubernetes: true}}, user: eraserUser, groups: []string{authenticatedGroup}}
+	eraser := reviewedSession{p: auth.Principal{ID: eraserUser}, user: eraserUser, groups: []string{authenticatedGroup}}
 	reviews := &fakeReviews{grants: []grant{
 		{subject: eraserUser, verb: listVerb, resource: sessionsResourceName},
 		{subject: eraserUser, verb: deleteVerb, resource: sessionsResourceName},
@@ -296,8 +299,8 @@ func TestCheckLeavesOwnerScopedRecordsToTheirService(t *testing.T) {
 		{auth.VerbCreate, auth.Resource{Type: checkpointType}},
 		{auth.VerbList, auth.Resource{Type: "ScheduledRun"}},
 		{auth.VerbGet, auth.Resource{Type: "Sandbox", Name: "s"}},
-		{auth.VerbList, auth.Resource{Type: "ToolServerType"}},
-		{auth.VerbGet, auth.Resource{Type: "Substrate"}},
+		{auth.VerbList, auth.Resource{Type: memoryType, Name: "org-acme/triage"}},
+		{auth.VerbDelete, auth.Resource{Type: memoryType, Name: "org-acme/triage"}},
 	} {
 		require.NoError(t, authorizer.Check(ctx, alice.p, check.verb, check.resource), "%s %+v", check.verb, check.resource)
 	}
@@ -474,6 +477,40 @@ func TestScope(t *testing.T) {
 	}
 }
 
+// Substrate inventory is reviewed as list on its virtual resource in the
+// kagent API group, per namespace, and scoped by the attribute kagent matches
+// each family against: actors and templates by atespace, workers by namespace.
+func TestScopeOfSubstrateInventory(t *testing.T) {
+	alice := person(orgACMEReviewed)
+	tests := map[string]struct {
+		resource string
+		location string
+	}{
+		"SubstrateActor":         {resource: "substrateactors", location: authorization.AttributeAtespace},
+		"SubstrateActorTemplate": {resource: "substrateactortemplates", location: authorization.AttributeAtespace},
+		"SubstrateWorker":        {resource: "substrateworkers", location: authorization.AttributeNamespace},
+	}
+	for resourceType, test := range tests {
+		t.Run(resourceType, func(t *testing.T) {
+			reviews := &fakeReviews{grants: []grant{{subject: orgACMEReviewed, verb: listVerb, resource: test.resource, namespace: orgACME}}}
+			authorizer := newAuthorizer(t, reviews, nil, nil)
+
+			scope, err := authorizer.Scope(as(t.Context(), alice), alice.p, auth.VerbList, resourceType)
+			require.NoError(t, err)
+			require.Equal(t, authorization.AuthorizationScope{Kind: authorization.ScopeAnyOf, AnyOf: []authorization.ScopeClause{{
+				All: []authorization.ScopePredicate{{Attribute: test.location, Operator: authorization.ScopeIn, Values: []string{orgACME}}},
+			}}}, scope)
+			sent := reviews.sent()
+			require.NotEmpty(t, sent)
+			require.Equal(t, &authorizationv1.ResourceAttributes{Group: apiGroup, Resource: test.resource, Verb: listVerb}, sent[0].ResourceAttributes)
+
+			scope, err = authorizer.Scope(as(t.Context(), person()), person().p, auth.VerbList, resourceType)
+			require.NoError(t, err)
+			require.Equal(t, authorization.ScopeNone, scope.Kind)
+		})
+	}
+}
+
 func TestScopeOfRecordsWithoutRBAC(t *testing.T) {
 	reviews := &fakeReviews{}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
@@ -544,4 +581,35 @@ func TestNewRefusesConfigurations(t *testing.T) {
 	require.NoError(t, err)
 	_, err = New(&fakeReviews{}, &fakeNamespaces{}, Config{DecisionTTL: -time.Second})
 	require.Error(t, err)
+}
+
+// The installations' shape: the selector names the organization label without
+// a value, and the included namespace may also be one the selector matches. A
+// collection read reviews each namespace once.
+func TestScopeOverOrganizationsAndPublicAgents(t *testing.T) {
+	const publicAgents = "public-agents"
+	namespaces := &fakeNamespaces{names: []string{orgACME, orgGlobex, publicAgents}}
+	reviews := &fakeReviews{grants: []grant{
+		{subject: orgACMEReviewed, verb: listVerb, resource: agentsResource, namespace: orgACME},
+		{subject: authenticatedGroup, verb: listVerb, resource: agentsResource, namespace: publicAgents},
+	}}
+	selector, err := labels.Parse("agent-platform.giantswarm.io/organization")
+	require.NoError(t, err)
+	authorizer := newAuthorizer(t, reviews, namespaces, func(c *Config) {
+		c.NamespaceSelector = selector
+		c.IncludedNamespaces = []string{publicAgents}
+	})
+	alice := person(orgACMEReviewed)
+
+	scope, err := authorizer.Scope(as(t.Context(), alice), alice.p, auth.VerbList, agentType)
+	require.NoError(t, err)
+	require.Equal(t, []string{orgACME, publicAgents}, scope.AnyOf[0].All[0].Values, "alice's organization and the public agents, not org-globex")
+	require.Equal(t, "agent-platform.giantswarm.io/organization", namespaces.selector)
+
+	var reviewed []string
+	for _, spec := range reviews.sent() {
+		reviewed = append(reviewed, spec.ResourceAttributes.Namespace)
+	}
+	slices.Sort(reviewed)
+	require.Equal(t, []string{"", orgACME, orgGlobex, publicAgents}, reviewed, "one cluster-wide review, then one per namespace, public-agents once")
 }

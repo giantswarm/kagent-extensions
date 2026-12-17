@@ -14,6 +14,7 @@
         // The fork's own replace line, copied into go.mod; the E2E workflow
         // fails when the two differ.
         'github.com/giantswarm/substrate',
+        'go.ate.dev/substrate',
         'github.com/coreos/go-oidc/v3',
         'k8s.io/**',
       ],

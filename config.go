@@ -2,48 +2,32 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"strings"
-	"time"
 
+	"github.com/kagent-dev/kagent/go/core/pkg/config"
+	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/giantswarm/kagent-extensions/internal/authn"
 	"github.com/giantswarm/kagent-extensions/internal/authz"
+	configv1 "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1"
+	"github.com/giantswarm/kagent-extensions/internal/egress"
 )
 
 const (
 	authorizationModeKubernetes = "kubernetes"
 	authorizationModeNoop       = "noop"
+	defaultExtensionsConfig     = "/etc/kagent-extensions/extensions.yaml"
+	defaultControllerConfig     = "/etc/kagent/controller.yaml"
 )
 
-// options are the binary's flags. Everything else the controller reads from
-// its environment, as the upstream controller does.
 type options struct {
-	issuers        string
-	usernameClaim  string
-	groupsClaim    string
-	usernamePrefix string
-	groupsPrefix   string
-
-	machineAudience string
-	machineCallers  stringList
-	sessionReader   string
-	reviewCacheTTL  time.Duration
-
-	authorizationMode string
-	namespaceSelector string
-	includeNamespaces stringList
-	decisionTTL       time.Duration
-
-	allowVersionSkew bool
+	*configv1.ExtensionsConfig
 }
 
-// stringList is a flag given once per value, or once with values separated by
-// commas.
 type stringList []string
 
 func (l *stringList) String() string { return strings.Join(*l, ",") }
@@ -58,105 +42,163 @@ func (l *stringList) Set(value string) error {
 }
 
 func parseOptions(flags *flag.FlagSet, arguments []string) (options, error) {
-	var o options
-	flags.StringVar(&o.issuers, "oidc-issuers", "", `People's OpenID Connect issuers, as a JSON list of {"issuer": URL, "audiences": [client IDs], "jwksURL": optional in-cluster key set URL}. A token must name one of its issuer's audiences; an issuer without audiences accepts a token of any of its clients.`)
-	flags.StringVar(&o.usernameClaim, "oidc-username-claim", "email", "Claim a person's user ID is read from, as the API server's --oidc-username-claim.")
-	flags.StringVar(&o.groupsClaim, "oidc-groups-claim", "groups", "Claim a person's groups are read from, as the API server's --oidc-groups-claim. Empty gives people no groups.")
-	flags.StringVar(&o.usernamePrefix, "oidc-username-prefix", "", "Prefix put before a person's user ID in a review, as the API server's --oidc-username-prefix.")
-	flags.StringVar(&o.groupsPrefix, "oidc-groups-prefix", "", "Prefix put before every group of a person in a review, as the API server's --oidc-groups-prefix.")
-	flags.StringVar(&o.machineAudience, "machine-audience", "kagent", "Audience a machine caller's ServiceAccount token must be bound to.")
-	flags.Var(&o.machineCallers, "machine-caller", "ServiceAccount <namespace>/<name> admitted as a machine caller; repeat or separate with commas.")
-	flags.StringVar(&o.sessionReader, "session-reader", "", "ServiceAccount <namespace>/<name> admitted to get a Session by ID, deleted ones included, and nothing else.")
-	flags.DurationVar(&o.reviewCacheTTL, "token-review-cache-ttl", authn.DefaultReviewCacheTTL, "How long an authenticated ServiceAccount token is remembered.")
-	flags.StringVar(&o.authorizationMode, "authorization-mode", authorizationModeKubernetes, "kubernetes reviews every call with a SubjectAccessReview; noop permits every call of an authenticated caller.")
-	flags.StringVar(&o.namespaceSelector, "namespace-selector", "", "Label selector of the Namespaces a collection read ranges over when WATCH_NAMESPACES is empty.")
-	flags.Var(&o.includeNamespaces, "include-namespace", "Namespace a collection read ranges over beside the selected ones; repeat or separate with commas.")
-	flags.DurationVar(&o.decisionTTL, "authorization-decision-ttl", authz.DefaultDecisionTTL, "How long a review's answer is reused.")
-	flags.BoolVar(&o.allowVersionSkew, "allow-version-skew", false, "Run under a kagent chart of another release than the fork release the binary is built on (IMAGE_TAG).")
-	if err := setFromEnvironment(flags, os.LookupEnv); err != nil {
-		return options{}, err
+	path := flags.String("extensions-config", defaultExtensionsConfig, "Extensions configuration file.")
+	overrides := map[string]func(*configv1.ExtensionsConfig){}
+	stringFlag := func(name, usage string, set func(*configv1.ExtensionsConfig, *string)) {
+		value := flags.String(name, "", usage)
+		overrides[name] = func(settings *configv1.ExtensionsConfig) { set(settings, value) }
 	}
+	stringFlag("oidc-username-claim", "Claim for a person's user ID.", func(s *configv1.ExtensionsConfig, v *string) { s.OidcUsernameClaim = v })
+	stringFlag("oidc-groups-claim", "Claim for a person's groups. Empty gives people no groups.", func(s *configv1.ExtensionsConfig, v *string) { s.OidcGroupsClaim = v })
+	stringFlag("oidc-username-prefix", "Prefix for a person's user ID in RBAC reviews.", func(s *configv1.ExtensionsConfig, v *string) { s.OidcUsernamePrefix = *v })
+	stringFlag("oidc-groups-prefix", "Prefix for a person's groups in RBAC reviews.", func(s *configv1.ExtensionsConfig, v *string) { s.OidcGroupsPrefix = *v })
+	stringFlag("machine-audience", "Audience of machine callers' ServiceAccount tokens.", func(s *configv1.ExtensionsConfig, v *string) { s.MachineAudience = v })
+	stringFlag("session-reader", "ServiceAccount <namespace>/<name> admitted to get a Session by ID.", func(s *configv1.ExtensionsConfig, v *string) { s.SessionReader = *v })
+	stringFlag("authorization-mode", "kubernetes reviews calls against RBAC. noop admits every authenticated caller.", func(s *configv1.ExtensionsConfig, v *string) { s.AuthorizationMode = v })
+	stringFlag("namespace-selector", "Label selector for the namespace roster when watchNamespaces is empty.", func(s *configv1.ExtensionsConfig, v *string) { s.NamespaceSelector = *v })
+	stringFlag("config", "The kagent chart's controller configuration file.", func(s *configv1.ExtensionsConfig, v *string) { s.Config = v })
+	stringFlag("log-level", "Override logging.level in the controller configuration.", func(s *configv1.ExtensionsConfig, v *string) { s.LogLevel = v })
+	stringFlag("chart-release", "Release of the kagent chart the controller runs under.", func(s *configv1.ExtensionsConfig, v *string) { s.ChartRelease = *v })
+
+	var machineCallers, includedNamespaces stringList
+	flags.Var(&machineCallers, "machine-caller", "Machine caller <namespace>/<name>. Repeat or separate with commas.")
+	flags.Var(&includedNamespaces, "include-namespace", "Namespace to include in collection reads. Repeat or separate with commas.")
+	overrides["machine-caller"] = func(s *configv1.ExtensionsConfig) { s.MachineCallers = machineCallers }
+	overrides["include-namespace"] = func(s *configv1.ExtensionsConfig) { s.IncludeNamespaces = includedNamespaces }
+
+	reviewTTL := flags.Duration("token-review-cache-ttl", authn.DefaultReviewCacheTTL, "How long to remember an authenticated ServiceAccount token.")
+	decisionTTL := flags.Duration("authorization-decision-ttl", authz.DefaultDecisionTTL, "How long to reuse a SubjectAccessReview answer.")
+	overrides["token-review-cache-ttl"] = func(s *configv1.ExtensionsConfig) { s.TokenReviewCacheTtl = durationpb.New(*reviewTTL) }
+	overrides["authorization-decision-ttl"] = func(s *configv1.ExtensionsConfig) { s.AuthorizationDecisionTtl = durationpb.New(*decisionTTL) }
+
+	check := flags.Bool("check-config", false, "Validate the configuration and the files it names, then exit.")
+	allowSkew := flags.Bool("allow-version-skew", false, "Allow a kagent chart of another release.")
+	overrides["check-config"] = func(s *configv1.ExtensionsConfig) { s.CheckConfig = *check }
+	overrides["allow-version-skew"] = func(s *configv1.ExtensionsConfig) { s.AllowVersionSkew = *allowSkew }
+
+	var issuers, credentials configv1.ExtensionsConfig
+	flags.Func("oidc-issuers", "JSON list of OIDC issuers and their audiences and JWKS URLs.", func(value string) error {
+		return decodeListFlag(value, "oidc_issuers", &issuers)
+	})
+	flags.Func("egress-credentials", "JSON list of egress credential bindings.", func(value string) error {
+		return decodeListFlag(value, "egress_credentials", &credentials)
+	})
+	overrides["oidc-issuers"] = func(s *configv1.ExtensionsConfig) { s.OidcIssuers = issuers.GetOidcIssuers() }
+	overrides["egress-credentials"] = func(s *configv1.ExtensionsConfig) { s.EgressCredentials = credentials.GetEgressCredentials() }
+
 	if err := flags.Parse(arguments); err != nil {
 		return options{}, err
 	}
 	if flags.NArg() > 0 {
 		return options{}, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
 	}
-	if o.authorizationMode != authorizationModeKubernetes && o.authorizationMode != authorizationModeNoop {
-		return options{}, fmt.Errorf("--authorization-mode %q: expected %s or %s", o.authorizationMode, authorizationModeKubernetes, authorizationModeNoop)
+	settings := &configv1.ExtensionsConfig{}
+	if err := config.Load(*path, settings); err != nil {
+		return options{}, err
 	}
-	return o, nil
-}
-
-// envPrefix starts the environment variable of every flag, so that a chart
-// that renders the controller's environment but not its arguments configures
-// the binary.
-const envPrefix = "KAGENT_EXTENSIONS_"
-
-// envName is the environment variable of a flag: --oidc-issuers is
-// KAGENT_EXTENSIONS_OIDC_ISSUERS.
-func envName(flagName string) string {
-	return envPrefix + strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))
-}
-
-// setFromEnvironment sets each flag of flags whose environment variable is
-// set. A flag on the command line is parsed after, so it wins; a list flag
-// given in both takes the values of both.
-func setFromEnvironment(flags *flag.FlagSet, lookup func(string) (string, bool)) error {
-	var err error
-	flags.VisitAll(func(f *flag.Flag) {
-		value, ok := lookup(envName(f.Name))
-		if !ok || err != nil {
-			return
-		}
-		if setErr := flags.Set(f.Name, value); setErr != nil {
-			err = fmt.Errorf("%s: %w", envName(f.Name), setErr)
+	if settings.Config != nil {
+		settings.Config = new(config.FilePath(*path, settings.GetConfig()))
+	}
+	flags.Visit(func(f *flag.Flag) {
+		if apply := overrides[f.Name]; apply != nil {
+			apply(settings)
 		}
 	})
-	return err
+	defaultExtensions(settings)
+	if err := config.Validate(settings); err != nil {
+		return options{}, fmt.Errorf("%s: %w", *path, err)
+	}
+	return options{settings}, nil
+}
+
+func defaultExtensions(settings *configv1.ExtensionsConfig) {
+	if settings.Config == nil {
+		settings.Config = new(defaultControllerConfig)
+	}
+	if settings.OidcUsernameClaim == nil {
+		settings.OidcUsernameClaim = new("email")
+	}
+	if settings.OidcGroupsClaim == nil {
+		settings.OidcGroupsClaim = new("groups")
+	}
+	if settings.MachineAudience == nil {
+		settings.MachineAudience = new("kagent")
+	}
+	if settings.AuthorizationMode == nil {
+		settings.AuthorizationMode = new(authorizationModeKubernetes)
+	}
+	if settings.TokenReviewCacheTtl == nil {
+		settings.TokenReviewCacheTtl = durationpb.New(authn.DefaultReviewCacheTTL)
+	}
+	if settings.AuthorizationDecisionTtl == nil {
+		settings.AuthorizationDecisionTtl = durationpb.New(authz.DefaultDecisionTTL)
+	}
+}
+
+func decodeListFlag(value, field string, dst *configv1.ExtensionsConfig) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		value = "[]"
+	}
+	if !strings.HasPrefix(value, "[") || !json.Valid([]byte(value)) {
+		return fmt.Errorf("expected a JSON list")
+	}
+	return config.Decode(fmt.Appendf(nil, `{"%s": %s}`, field, value), dst)
 }
 
 func (o options) authenticatorConfig() (authn.Config, error) {
-	config := authn.Config{
-		UsernameClaim: o.usernameClaim, GroupsClaim: o.groupsClaim,
-		UsernamePrefix: o.usernamePrefix, GroupsPrefix: o.groupsPrefix,
-		MachineAudience: o.machineAudience, ReviewCacheTTL: o.reviewCacheTTL,
+	settings := authn.Config{
+		UsernameClaim: o.GetOidcUsernameClaim(), GroupsClaim: o.GetOidcGroupsClaim(),
+		UsernamePrefix: o.GetOidcUsernamePrefix(), GroupsPrefix: o.GetOidcGroupsPrefix(),
+		MachineAudience: o.GetMachineAudience(), ReviewCacheTTL: o.GetTokenReviewCacheTtl().AsDuration(),
 	}
-	if o.issuers == "" {
-		return authn.Config{}, errors.New("--oidc-issuers must name at least one issuer")
+	for _, issuer := range o.GetOidcIssuers() {
+		settings.Issuers = append(settings.Issuers, authn.Issuer{
+			URL: issuer.GetIssuer(), Audiences: issuer.GetAudiences(), JWKSURL: issuer.GetJwksUrl(),
+		})
 	}
-	decoder := json.NewDecoder(strings.NewReader(o.issuers))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config.Issuers); err != nil {
-		return authn.Config{}, fmt.Errorf("--oidc-issuers: %w", err)
-	}
-	if len(config.Issuers) == 0 {
-		return authn.Config{}, errors.New("--oidc-issuers must name at least one issuer")
-	}
-	for _, caller := range o.machineCallers {
+	for _, caller := range o.GetMachineCallers() {
 		user, err := authn.ServiceAccountUser(caller)
 		if err != nil {
-			return authn.Config{}, fmt.Errorf("--machine-caller %q: %w", caller, err)
+			return authn.Config{}, fmt.Errorf("machine_callers %q: %w", caller, err)
 		}
-		config.MachineCallers = append(config.MachineCallers, user)
+		settings.MachineCallers = append(settings.MachineCallers, user)
 	}
-	if o.sessionReader != "" {
-		user, err := authn.ServiceAccountUser(o.sessionReader)
+	if reader := o.GetSessionReader(); reader != "" {
+		user, err := authn.ServiceAccountUser(reader)
 		if err != nil {
-			return authn.Config{}, fmt.Errorf("--session-reader %q: %w", o.sessionReader, err)
+			return authn.Config{}, fmt.Errorf("session_reader %q: %w", reader, err)
 		}
-		config.SessionReader = user
+		settings.SessionReader = user
 	}
-	return config, nil
+	return settings, nil
 }
 
 func (o options) authorizerConfig(watchNamespaces []string) (authz.Config, error) {
-	selector, err := labels.Parse(o.namespaceSelector)
+	selector, err := labels.Parse(o.GetNamespaceSelector())
 	if err != nil {
-		return authz.Config{}, fmt.Errorf("--namespace-selector %q: %w", o.namespaceSelector, err)
+		return authz.Config{}, fmt.Errorf("namespace_selector %q: %w", o.GetNamespaceSelector(), err)
 	}
 	return authz.Config{
 		Namespaces: watchNamespaces, NamespaceSelector: selector,
-		IncludedNamespaces: o.includeNamespaces, DecisionTTL: o.decisionTTL,
+		IncludedNamespaces: o.GetIncludeNamespaces(), DecisionTTL: o.GetAuthorizationDecisionTtl().AsDuration(),
 	}, nil
+}
+
+func (o options) egressPolicyCompilers() ([]egresspolicy.Compiler, error) {
+	if len(o.GetEgressCredentials()) == 0 {
+		return nil, nil
+	}
+	credentials := make([]egress.Credential, 0, len(o.GetEgressCredentials()))
+	for _, credential := range o.GetEgressCredentials() {
+		credentials = append(credentials, egress.Credential{
+			Origin: credential.GetOrigin(), PathPrefix: credential.GetPathPrefix(), Header: credential.GetHeader(),
+			Prefix: credential.GetPrefix(), URI: credential.GetUri(),
+		})
+	}
+	compiler, err := egress.New(credentials)
+	if err != nil {
+		return nil, fmt.Errorf("egress_credentials: %w", err)
+	}
+	return []egresspolicy.Compiler{compiler}, nil
 }

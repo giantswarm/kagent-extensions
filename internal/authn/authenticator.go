@@ -162,7 +162,7 @@ func (a *Authenticator) authenticate(ctx context.Context, headers http.Header) (
 	}
 	issuer, _ := unverified["iss"].(string)
 	if verifier, ok := a.people[issuer]; ok {
-		return a.person(ctx, verifier, token, authHeader)
+		return a.person(ctx, verifier, token)
 	}
 	if subject, _ := unverified["sub"].(string); strings.HasPrefix(subject, serviceAccountPrefix) {
 		// The unverified sub only spares a TokenReview for a ServiceAccount
@@ -170,12 +170,12 @@ func (a *Authenticator) authenticate(ctx context.Context, headers http.Header) (
 		if !a.admitted(subject) {
 			return nil, fmt.Errorf("%w: %s is not an admitted machine caller", ErrUnauthenticated, subject)
 		}
-		return a.machine(ctx, token, authHeader, expiry(unverified))
+		return a.machine(ctx, token, expiry(unverified))
 	}
 	return nil, fmt.Errorf("%w: the token's issuer %q is not trusted", ErrUnauthenticated, issuer)
 }
 
-func (a *Authenticator) person(ctx context.Context, issuer *issuerVerifier, token, authHeader string) (auth.Session, error) {
+func (a *Authenticator) person(ctx context.Context, issuer *issuerVerifier, token string) (auth.Session, error) {
 	claims, err := issuer.verify(ctx, token)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
@@ -197,7 +197,7 @@ func (a *Authenticator) person(ctx context.Context, issuer *issuerVerifier, toke
 			return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 		}
 	}
-	session := &Session{principal: auth.Principal{User: auth.User{ID: userID, Groups: groups}, Claims: claims}, authHeader: authHeader}
+	session := &Session{principal: auth.Principal{ID: userID, ReportingUsername: userID, Claims: claims}}
 	reviewedUser, reviewedGroups, err := a.mapping.reviewedAs(userID, groups)
 	if err != nil {
 		session.unreviewable = err
@@ -210,7 +210,7 @@ func (a *Authenticator) person(ctx context.Context, issuer *issuerVerifier, toke
 // machine reviews a ServiceAccount token. A token past its own exp is refused
 // before the review cache is read, so an answer is never used after the
 // token it is remembered for expired.
-func (a *Authenticator) machine(ctx context.Context, token, authHeader string, expiry time.Time) (auth.Session, error) {
+func (a *Authenticator) machine(ctx context.Context, token string, expiry time.Time) (auth.Session, error) {
 	if !expiry.IsZero() && !time.Now().Before(expiry) {
 		return nil, fmt.Errorf("%w: the ServiceAccount token expired at %s", ErrUnauthenticated, expiry.UTC().Format(time.RFC3339))
 	}
@@ -222,17 +222,13 @@ func (a *Authenticator) machine(ctx context.Context, token, authHeader string, e
 		return nil, fmt.Errorf("%w: the API server did not authenticate the ServiceAccount token", ErrUnauthenticated)
 	}
 	name, groups := response.User.GetName(), slices.Clone(response.User.GetGroups())
-	principal := auth.Principal{User: auth.User{ID: name, Groups: groups, Kubernetes: true}}
 	if a.sessionReader != "" && name == a.sessionReader {
-		if !auth.SessionReaderAdmitted(ctx) {
-			return nil, fmt.Errorf("%w: %s", auth.ErrSessionReaderRefused, name)
-		}
-		return auth.SessionReaderSession{P: principal}, nil
+		return auth.SessionReaderSession{P: ReaderPrincipal(name, groups)}, nil
 	}
 	if !slices.Contains(a.machineCallers, name) {
 		return nil, fmt.Errorf("%w: %s is not an admitted machine caller", ErrUnauthenticated, name)
 	}
-	return &Session{principal: principal, reviewedUser: name, reviewedGroups: sortedGroups(groups), authHeader: authHeader}, nil
+	return &Session{principal: auth.Principal{ID: name}, reviewedUser: name, reviewedGroups: sortedGroups(groups)}, nil
 }
 
 // admitted reports whether user is a machine caller or the session reader.
@@ -240,13 +236,12 @@ func (a *Authenticator) admitted(user string) bool {
 	return slices.Contains(a.machineCallers, user) || (a.sessionReader != "" && user == a.sessionReader)
 }
 
-// UpstreamAuth forwards the caller's credential and user ID to a runtime. A
-// session of another kind forwards nothing.
-func (a *Authenticator) UpstreamAuth(r *http.Request, session auth.Session, _ auth.Principal) error {
-	if typed, ok := session.(*Session); ok {
-		typed.upstreamHeaders(r)
-	}
-	return nil
+// UpstreamAuth forwards the caller's user ID to a runtime (X-User-Id), never
+// its bearer token: no session this authenticator returns is an
+// auth.TokenSource, so auth.ForwardCredential drops the Authorization header.
+// A runtime's outbound credentials are the egress gateway's to add.
+func (a *Authenticator) UpstreamAuth(r *http.Request, session auth.Session, _ string) error {
+	return auth.ForwardCredential(r, session)
 }
 
 func sortedGroups(groups []string) []string {

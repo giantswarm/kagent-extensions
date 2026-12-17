@@ -1,0 +1,112 @@
+syntax = "proto3";
+
+package kagent.extensions.config.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1;configv1";
+
+message ExtensionsConfig {
+  option (buf.validate.message).cel = {
+    id: "oidc_issuers.unique_issuer"
+    message: "issuer URLs must be unique"
+    expression: "this.oidc_issuers.map(issuer, issuer.issuer).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "machine_audience.required"
+    message: "machine callers and the session reader need an audience"
+    expression: "(size(this.machine_callers) == 0 && this.session_reader == '') || this.machine_audience != ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "session_reader.separate"
+    message: "the session reader must not also be a machine caller"
+    expression: "this.session_reader == '' || !(this.session_reader in this.machine_callers)"
+  };
+  option (buf.validate.message).cel = {
+    id: "chart_release.required"
+    message: "chart_release is required unless allow_version_skew is set"
+    expression: "this.allow_version_skew || this.chart_release != ''"
+  };
+
+  repeated OIDCIssuer oidc_issuers = 1 [(buf.validate.field).repeated.min_items = 1];
+  optional string oidc_username_claim = 2 [(buf.validate.field).string.min_len = 1];
+  optional string oidc_groups_claim = 3;
+  string oidc_username_prefix = 4;
+  string oidc_groups_prefix = 5;
+  optional string machine_audience = 6;
+  repeated string machine_callers = 7 [(buf.validate.field).repeated.items.cel = {
+    id: "machine_callers.service_account"
+    message: "expected a ServiceAccount as <namespace>/<name>"
+    expression: "this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253"
+  }];
+  string session_reader = 8 [(buf.validate.field).cel = {
+    id: "session_reader.service_account"
+    message: "expected a ServiceAccount as <namespace>/<name>"
+    expression: "this == '' || (this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253)"
+  }];
+  google.protobuf.Duration token_review_cache_ttl = 9 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {
+      seconds: 9223372036
+      nanos: 854775428
+    }
+  }];
+  optional string authorization_mode = 10 [(buf.validate.field).string = {
+    in: [
+      "kubernetes",
+      "noop"
+    ]
+  }];
+  string namespace_selector = 11 [(buf.validate.field).string.pattern = "^[a-zA-Z0-9._/!=(),<> \\t\\r\\n-]*$"];
+  repeated string include_namespaces = 12 [(buf.validate.field).repeated.items.string = {
+    max_len: 63
+    pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+  }];
+  google.protobuf.Duration authorization_decision_ttl = 13 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {
+      seconds: 9223372036
+      nanos: 854775428
+    }
+  }];
+  repeated EgressCredential egress_credentials = 14;
+  optional string config = 15 [(buf.validate.field).string.min_len = 1];
+  bool check_config = 16;
+  optional string log_level = 17 [(buf.validate.field).string = {
+    in: [
+      "debug",
+      "info",
+      "warn",
+      "error"
+    ]
+  }];
+  string chart_release = 18;
+  bool allow_version_skew = 19;
+}
+
+message OIDCIssuer {
+  string issuer = 1 [(buf.validate.field).string.min_len = 1];
+  repeated string audiences = 2 [(buf.validate.field).repeated.items.string.min_len = 1];
+  string jwks_url = 3 [json_name = "jwksURL"];
+}
+
+message EgressCredential {
+  string origin = 1 [(buf.validate.field).string.pattern = "^(?i:https)://[a-zA-Z0-9.-]+(:[0-9]+)?/?$"];
+  string path_prefix = 2 [(buf.validate.field).cel = {
+    id: "path_prefix.segments"
+    message: "expected an absolute path of at most 1024 characters without empty, dot or dot-dot segments"
+    expression: "this == '' || (size(this) <= 1024 && this.matches('^/[a-zA-Z0-9._~/-]*$') && !this.contains('//') && !this.split('/').exists(segment, segment in ['.', '..']))"
+  }];
+  string header = 3 [(buf.validate.field).cel = {
+    id: "header.credential"
+    message: "expected a header that can carry a credential"
+    expression: "this == '' || (size(this) <= 256 && this.matches(\"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$\") && !(this.lowerAscii() in ['host', 'connection', 'content-length', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'proxy-authorization', 'proxy-authenticate', 'cookie']))"
+  }];
+  string prefix = 4 [(buf.validate.field).string.pattern = "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"];
+  string uri = 5 [(buf.validate.field).cel = {
+    id: "uri.provider"
+    message: "expected an external ate-secret URI with at least two path segments"
+    expression: "this.matches('^(?i:ate-secret)://[a-z0-9.-]+/[^/%?#]+/[^/%?#]+(/[^/%?#]+)*$') && !this.lowerAscii().startsWith('ate-secret://k8s.io/')"
+  }];
+}

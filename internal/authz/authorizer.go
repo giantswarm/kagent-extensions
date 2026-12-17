@@ -22,6 +22,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/cache"
+
+	"github.com/giantswarm/kagent-extensions/internal/authn"
 )
 
 // reviewTimeout bounds one SubjectAccessReview, so that an API server that
@@ -179,10 +181,11 @@ func (a *Authorizer) checkSessionReader(ctx context.Context, principal auth.Prin
 	if resource.Type != sessionType || verb != auth.VerbGet || resource.Name == "" {
 		return fmt.Errorf("the session reader may only get a Session, not %s %s", verb, resource.Type)
 	}
-	if principal.User.ID == "" {
+	user, groups := authn.ReaderSubject(principal)
+	if user == "" {
 		return errors.New("the session reader has no user identity")
 	}
-	reader := subject{user: principal.User.ID, groups: sortedGroups(principal.User.Groups)}
+	reader := subject{user: user, groups: sortedGroups(groups)}
 	return a.require(ctx, reader, review{verb: auth.VerbGet, resource: sessionsResource, name: resource.Name})
 }
 
@@ -260,7 +263,7 @@ func (a *Authorizer) Scope(ctx context.Context, _ auth.Principal, verb auth.Verb
 		return none, nil
 	}
 	return authorization.AuthorizationScope{Kind: authorization.ScopeAnyOf, AnyOf: []authorization.ScopeClause{{
-		All: []authorization.ScopePredicate{{Attribute: authorization.AttributeNamespace, Operator: authorization.ScopeIn, Values: values}},
+		All: []authorization.ScopePredicate{{Attribute: r.scopedBy(), Operator: authorization.ScopeIn, Values: values}},
 	}}}, nil
 }
 
