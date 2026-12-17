@@ -149,11 +149,6 @@ func isIdent(expr ast.Expr, name string) bool {
 // every call to it, and one that drops a type drops its rule.
 func TestRulesFollowTheFork(t *testing.T) {
 	got := slices.Collect(maps.Keys(rules))
-	for resource := range unmappedInventory {
-		_, err := ruleOf(resource)
-		require.Error(t, err)
-		got = append(got, resource)
-	}
 	slices.Sort(got)
 	require.Equal(t, forkResourceTypes(t), got)
 }

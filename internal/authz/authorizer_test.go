@@ -477,6 +477,40 @@ func TestScope(t *testing.T) {
 	}
 }
 
+// Substrate inventory is reviewed as list on its virtual resource in the
+// kagent API group, per namespace, and scoped by the attribute kagent matches
+// each family against: actors and templates by atespace, workers by namespace.
+func TestScopeOfSubstrateInventory(t *testing.T) {
+	alice := person(orgACMEReviewed)
+	tests := map[string]struct {
+		resource string
+		location string
+	}{
+		"SubstrateActor":         {resource: "substrateactors", location: authorization.AttributeAtespace},
+		"SubstrateActorTemplate": {resource: "substrateactortemplates", location: authorization.AttributeAtespace},
+		"SubstrateWorker":        {resource: "substrateworkers", location: authorization.AttributeNamespace},
+	}
+	for resourceType, test := range tests {
+		t.Run(resourceType, func(t *testing.T) {
+			reviews := &fakeReviews{grants: []grant{{subject: orgACMEReviewed, verb: listVerb, resource: test.resource, namespace: orgACME}}}
+			authorizer := newAuthorizer(t, reviews, nil, nil)
+
+			scope, err := authorizer.Scope(as(t.Context(), alice), alice.p, auth.VerbList, resourceType)
+			require.NoError(t, err)
+			require.Equal(t, authorization.AuthorizationScope{Kind: authorization.ScopeAnyOf, AnyOf: []authorization.ScopeClause{{
+				All: []authorization.ScopePredicate{{Attribute: test.location, Operator: authorization.ScopeIn, Values: []string{orgACME}}},
+			}}}, scope)
+			sent := reviews.sent()
+			require.NotEmpty(t, sent)
+			require.Equal(t, &authorizationv1.ResourceAttributes{Group: apiGroup, Resource: test.resource, Verb: listVerb}, sent[0].ResourceAttributes)
+
+			scope, err = authorizer.Scope(as(t.Context(), person()), person().p, auth.VerbList, resourceType)
+			require.NoError(t, err)
+			require.Equal(t, authorization.ScopeNone, scope.Kind)
+		})
+	}
+}
+
 func TestScopeOfRecordsWithoutRBAC(t *testing.T) {
 	reviews := &fakeReviews{}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
@@ -489,11 +523,6 @@ func TestScopeOfRecordsWithoutRBAC(t *testing.T) {
 	scope, err = authorizer.Scope(ctx, alice.p, auth.VerbList, allCreatorsType)
 	require.NoError(t, err)
 	require.Equal(t, authorization.ScopeNone, scope.Kind)
-	for _, resource := range []string{"SubstrateActor", "SubstrateActorTemplate", "SubstrateWorker"} {
-		scope, err = authorizer.Scope(ctx, alice.p, auth.VerbList, resource)
-		require.NoError(t, err)
-		require.Equal(t, authorization.ScopeNone, scope.Kind)
-	}
 	_, err = authorizer.Scope(ctx, alice.p, auth.VerbList, "Widget")
 	require.ErrorContains(t, err, `unknown resource type "Widget"`)
 	require.Empty(t, reviews.sent())

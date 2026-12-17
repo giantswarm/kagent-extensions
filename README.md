@@ -73,6 +73,12 @@ Every check is a `SubjectAccessReview`:
 - The Namespace roster (`SystemNamespaces`) is a cluster-wide `list` of
   `namespaces`, and the Substrate summary (`SystemSummary`) a cluster-wide
   `list` of `workerpools.ate.dev`: both name every tenant.
+- Substrate inventory is reviewed as `list` per namespace on a virtual
+  resource in the kagent API group: actors on `substrateactors`, actor
+  templates on `substrateactortemplates` and workers on `substrateworkers`
+  (all `api.kagent.dev`). Actors and templates are matched by atespace, which
+  kagent names after its namespace, and workers by namespace. A person is
+  normally granted none of them.
 - A new Session needs `get` on its Agent and `create` on
   `sessions.api.kagent.dev` in the Agent's namespace. Every creator's
   Sessions (`all_creators`) need a cluster-wide `list` on

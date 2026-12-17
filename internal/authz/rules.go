@@ -3,6 +3,7 @@ package authz
 import (
 	"fmt"
 
+	"github.com/kagent-dev/kagent/go/api/authorization"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
@@ -28,6 +29,10 @@ type rule struct {
 	// reviewed as the same operation on it, and a collection read is scoped
 	// to the namespaces in which the caller may perform it.
 	object schema.GroupResource
+	// location is the attribute a collection read of object is scoped by:
+	// the namespace, or for Substrate inventory kept per atespace, the
+	// atespace, which kagent names after the namespace it serves.
+	location string
 	// created is reviewed as a create when the operation creates one that is
 	// not yet named, in the namespace it is created in. Every other operation
 	// is owner-scoped.
@@ -53,6 +58,11 @@ var rules = map[string]rule{
 	"ToolServer":     {object: kagentResource("remotemcpservers")},
 	"PromptTemplate": {object: schema.GroupResource{Group: corev1.GroupName, Resource: "configmaps"}},
 	"WorkerPool":     {object: workerPoolsResource},
+	// Substrate inventory is not made of Kubernetes objects; RBAC names each
+	// family the way it names sessions, in the kagent API group.
+	"SubstrateActor":         {object: kagentResource("substrateactors"), location: authorization.AttributeAtespace},
+	"SubstrateActorTemplate": {object: kagentResource("substrateactortemplates"), location: authorization.AttributeAtespace},
+	"SubstrateWorker":        {object: kagentResource("substrateworkers")},
 
 	// A new Session is created in its Agent's namespace; once it exists, a
 	// write on it (a turn, a checkpoint, a delete) stays with the owner or
@@ -76,13 +86,6 @@ var rules = map[string]rule{
 	"ScheduledRun": {},
 	"Sandbox":      {},
 	"Memory":       {},
-}
-
-// Inventory without an RBAC mapping stays hidden from reviewed callers.
-var unmappedInventory = map[string]struct{}{
-	"SubstrateActor":         {},
-	"SubstrateActorTemplate": {},
-	"SubstrateWorker":        {},
 }
 
 // workerPoolsResource is Substrate's WorkerPool.
@@ -139,6 +142,14 @@ const (
 	// the rule's object.
 	collectionPerNamespace
 )
+
+// scopedBy is the attribute a per-namespace collection scope is expressed in.
+func (r rule) scopedBy() string {
+	if r.location == "" {
+		return authorization.AttributeNamespace
+	}
+	return r.location
+}
 
 func (r rule) collection() collection {
 	switch {

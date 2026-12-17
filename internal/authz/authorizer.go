@@ -215,9 +215,6 @@ func (a *Authorizer) Scope(ctx context.Context, _ auth.Principal, verb auth.Verb
 	default:
 		return none, nil
 	}
-	if _, unmapped := unmappedInventory[resourceType]; unmapped {
-		return none, nil
-	}
 	r, err := ruleOf(resourceType)
 	if err != nil {
 		return authorization.AuthorizationScope{}, err
@@ -266,7 +263,7 @@ func (a *Authorizer) Scope(ctx context.Context, _ auth.Principal, verb auth.Verb
 		return none, nil
 	}
 	return authorization.AuthorizationScope{Kind: authorization.ScopeAnyOf, AnyOf: []authorization.ScopeClause{{
-		All: []authorization.ScopePredicate{{Attribute: authorization.AttributeNamespace, Operator: authorization.ScopeIn, Values: values}},
+		All: []authorization.ScopePredicate{{Attribute: r.scopedBy(), Operator: authorization.ScopeIn, Values: values}},
 	}}}, nil
 }
 
