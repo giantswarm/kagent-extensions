@@ -67,7 +67,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
+        # On a pull request, its head commit rather than GitHub's merge commit,
+        # which the Go module proxy cannot resolve: the image build below
+        # fetches this checkout's commit through it.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Read the fork release from FORK_VERSION
         # FORK_VERSION is "<release> <first 12 characters of its tag commit>";
         # TestForkVersionMatchesGoMod holds the commit to go.mod's pin.
@@ -127,11 +132,10 @@ jobs:
         # The release's go/extensions.Dockerfile, with the build context and
         # the build arguments the fork's CircleCI pipeline gives it to publish
         # controller-extensions. It builds the kagent-extensions commit that
-        # go/kagent-extensions.commit names, fetched from GitHub; that file is
-        # set to this checkout's commit, which the Dockerfile checks after the
-        # fetch. On a pull request that commit is GitHub's merge commit
-        # (refs/pull/<n>/merge): a fetch error here means GitHub did not serve
-        # it, not that a test failed. The image is therefore the fork's published runtime (its base
+        # go/kagent-extensions.commit names, fetched through the Go module
+        # proxy; that file is set to this checkout's commit, which the
+        # Dockerfile checks after the fetch. The image is therefore the fork's
+        # published runtime (its base
         # image, user 65532 and HOME) with this checkout's code in it, and a
         # change of that runtime in a release that breaks the controller fails
         # this job.
