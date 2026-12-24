@@ -123,8 +123,12 @@ func unsignedToken(t *testing.T, claims jwt.MapClaims) string {
 	return signed
 }
 
+func withAuthorization(value string) http.Header {
+	return http.Header{"Authorization": []string{value}}
+}
+
 func bearer(token string) http.Header {
-	return http.Header{"Authorization": []string{"Bearer " + token}}
+	return withAuthorization("Bearer " + token)
 }
 
 // fakeTokenReviews answers TokenReviews from a map of tokens.
@@ -204,12 +208,15 @@ func newAuthenticator(t *testing.T, issuer *testIssuer, reviews TokenReviewer, c
 	return authenticator
 }
 
+// uncontactedIssuer is an issuer no test serves.
+const uncontactedIssuer = "https://dex.example.com"
+
 // machineAuthenticator admits the machine callers and the session reader, and
 // trusts an issuer it never contacts, so that it runs in a synctest bubble.
 func machineAuthenticator(t *testing.T, reviews TokenReviewer) *Authenticator {
 	t.Helper()
 	authenticator, err := New(Config{
-		Issuers:       []Issuer{{URL: "https://dex.example.com", Audiences: []string{uiAudience}}},
+		Issuers:       []Issuer{{URL: uncontactedIssuer, Audiences: []string{uiAudience}}},
 		UsernameClaim: emailClaim, MachineAudience: machineAudience, MachineCallers: []string{workspaceUser}, SessionReader: readerUser,
 	}, reviews)
 	require.NoError(t, err)
@@ -295,22 +302,20 @@ func TestAuthenticatePersonAcceptsEveryAudienceOfItsIssuer(t *testing.T) {
 	require.IsType(t, &Session{}, session)
 }
 
-func TestAuthenticatePersonOfAnyClientOfAnIssuerWithoutAudiences(t *testing.T) {
+func TestNewRefusesAnIssuerWithoutAudiences(t *testing.T) {
+	_, err := New(Config{Issuers: []Issuer{{URL: uncontactedIssuer}}, UsernameClaim: emailClaim}, nil)
+	require.ErrorContains(t, err, "needs an audience")
+}
+
+func TestAuthenticateSchemeIsCaseInsensitive(t *testing.T) {
 	issuer := newTestIssuer(t)
-	authenticator := newAuthenticator(t, issuer, nil, func(c *Config) {
-		c.Issuers[0].Audiences = nil
-		c.MachineCallers, c.SessionReader = nil, ""
-	})
-	claims := issuer.personClaims()
-	claims[audClaim] = "some-other-client"
-
-	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
-	require.NoError(t, err)
-	require.IsType(t, &Session{}, session)
-
-	claims[issClaim] = "https://evil.example.com"
-	_, err = authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
-	require.ErrorContains(t, err, "is not trusted")
+	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, nil)
+	token := issuer.sign(t, issuer.personClaims())
+	for _, scheme := range []string{"bearer", "BEARER"} {
+		session, err := authenticator.Authenticate(t.Context(), withAuthorization(scheme+" "+token), nil)
+		require.NoError(t, err, scheme)
+		require.IsType(t, &Session{}, session)
+	}
 }
 
 func TestAuthenticatePersonWithoutGroupsClaim(t *testing.T) {
@@ -331,7 +336,7 @@ func TestAuthenticateRefusesPeople(t *testing.T) {
 
 	tests := map[string]func(t *testing.T) http.Header{
 		"no Authorization header": func(*testing.T) http.Header { return http.Header{} },
-		"not a bearer":            func(*testing.T) http.Header { return http.Header{"Authorization": []string{"Basic YWxpY2U6c2VjcmV0"}} },
+		"not a bearer":            func(*testing.T) http.Header { return withAuthorization("Basic YWxpY2U6c2VjcmV0") },
 		"empty bearer":            func(*testing.T) http.Header { return bearer("") },
 		"not a JWT":               func(*testing.T) http.Header { return bearer("opaque-token") },
 		"undecodable payload":     func(*testing.T) http.Header { return bearer("a.%%%.c") },

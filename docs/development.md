@@ -10,8 +10,6 @@
   the subject the call is reviewed as.
 - `internal/authz`: answers the controller's checks and collection reads with
   SubjectAccessReviews. `rules.go` says how each resource type is reviewed.
-- `internal/egress`: the egress policy compiler that adds credentials to the
-  origins an actor's policy grants ([egress credentials](egress-credentials.md)).
 - `e2e/`: runs the binary as an installation's controller (see the README).
 
 `GLOSSARY.md` explains the terms used in the code and docs.

@@ -15,7 +15,6 @@ import (
 
 	"github.com/giantswarm/kagent-extensions/internal/authn"
 	"github.com/giantswarm/kagent-extensions/internal/authz"
-	"github.com/giantswarm/kagent-extensions/internal/egress"
 )
 
 const unknownFieldError = "unknown field"
@@ -26,7 +25,7 @@ const publicAgentsNamespace = "public-agents"
 const issuerConfig = `oidc_issuers:
   - issuer: https://dex.example.com
     audiences: [oauth2-proxy, backstage, muster, kagent-cli]
-    jwksURL: http://dex.dex.svc:5557/keys
+    jwksUrl: http://dex.dex.svc:5557/keys
 chart_release: 2.0.0-rc.1
 `
 
@@ -48,14 +47,11 @@ session_reader: agent-platform/klaus-gateway
 namespace_selector: agent-platform.giantswarm.io/organization
 include_namespaces: [public-agents]
 token_review_cache_ttl: 5s
-egress_credentials:
-  - origin: https://api.github.com
-    prefix: 'Bearer '
-    uri: ate-secret://muster.giantswarm.io/github/api
 `)
 	require.NoError(t, err)
-	require.Equal(t, defaultControllerConfig, o.GetConfig())
-	require.False(t, o.GetCheckConfig())
+	require.Equal(t, defaultControllerConfig, o.controllerConfig)
+	require.False(t, o.checkConfig)
+	require.Nil(t, o.logLevel)
 	require.Equal(t, authorizationModeKubernetes, o.GetAuthorizationMode())
 	authenticator, err := o.authenticatorConfig()
 	require.NoError(t, err)
@@ -76,11 +72,6 @@ egress_credentials:
 	require.Equal(t, []string{publicAgentsNamespace}, authorizer.IncludedNamespaces)
 	require.Equal(t, []string{"org-west"}, authorizer.Namespaces)
 	require.Equal(t, authz.DefaultDecisionTTL, authorizer.DecisionTTL)
-
-	compilers, err := o.egressPolicyCompilers()
-	require.NoError(t, err)
-	require.Len(t, compilers, 1)
-	require.IsType(t, &egress.CredentialCompiler{}, compilers[0])
 }
 
 // The documented form uses the protobuf JSON names, as the kagent chart's
@@ -90,7 +81,7 @@ func TestExtensionsConfigJSONNames(t *testing.T) {
 oidcIssuers:
   - issuer: https://dex.example.com
     audiences: [kagent]
-    jwksURL: http://dex.dex.svc:5557/keys
+    jwksUrl: http://dex.dex.svc:5557/keys
 oidcUsernameClaim: email
 machineAudience: kagent
 machineCallers: [agent-platform/workspace-manager]
@@ -105,35 +96,18 @@ chartRelease: 2.0.0
 	require.Equal(t, "agent-platform/klaus-gateway", o.GetSessionReader())
 }
 
-func TestExplicitFlagOverrides(t *testing.T) {
-	t.Setenv("KAGENT_EXTENSIONS_OIDC_USERNAME_CLAIM", "ignored")
-	o, err := parse(t, issuerConfig+`
-oidc_username_claim: preferred_username
-oidc_groups_claim: custom_groups
-authorization_mode: invalid
-include_namespaces: [public-agents]
-machine_callers: [agent-platform/workspace-manager]
-check_config: true
-allow_version_skew: true
-log_level: warn
-`,
-		"--oidc-groups-claim=", "--authorization-mode", "kubernetes",
-		"--machine-caller", "backstage/backstage,tools/runner", "--machine-caller", "tools/other",
-		"--include-namespace=", "--check-config=false", "--allow-version-skew=false",
-		"--log-level", "debug", "--token-review-cache-ttl", "0s",
-		"--oidc-issuers", `[{"issuer":"https://other.example.com"}]`,
-	)
+func TestFlags(t *testing.T) {
+	o, err := parse(t, issuerConfig+"allow_version_skew: true",
+		"--config", "override.yaml", "--log-level", "debug", "--check-config", "--allow-version-skew=false")
 	require.NoError(t, err)
-	require.Equal(t, "preferred_username", o.GetOidcUsernameClaim())
-	require.Empty(t, o.GetOidcGroupsClaim())
-	require.Equal(t, authorizationModeKubernetes, o.GetAuthorizationMode())
-	require.Equal(t, []string{"backstage/backstage", "tools/runner", "tools/other"}, o.GetMachineCallers())
-	require.Empty(t, o.GetIncludeNamespaces())
-	require.False(t, o.GetCheckConfig())
-	require.False(t, o.GetAllowVersionSkew())
-	require.Equal(t, "debug", o.GetLogLevel())
-	require.Zero(t, o.GetTokenReviewCacheTtl().AsDuration())
-	require.Equal(t, "https://other.example.com", o.GetOidcIssuers()[0].GetIssuer())
+	require.Equal(t, "override.yaml", o.controllerConfig)
+	require.Equal(t, new("debug"), o.logLevel)
+	require.True(t, o.checkConfig)
+	require.False(t, o.GetAllowVersionSkew(), "the flag overrides the file")
+
+	o, err = parse(t, issuerConfig+"allow_version_skew: true")
+	require.NoError(t, err)
+	require.True(t, o.GetAllowVersionSkew())
 }
 
 func TestExtensionsConfigRejectsInvalidInput(t *testing.T) {
@@ -142,7 +116,8 @@ func TestExtensionsConfigRejectsInvalidInput(t *testing.T) {
 	}{
 		{"missing issuers", "chart_release: 2.0.0-rc.1", "oidc_issuers"},
 		{"empty issuer", "oidc_issuers: [{}]\nallow_version_skew: true", "issuer"},
-		{"duplicate issuer", "oidc_issuers: [{issuer: a}, {issuer: a}]\nallow_version_skew: true", "issuer URLs must be unique"},
+		{"duplicate issuer", "oidc_issuers: [{issuer: a, audiences: [x]}, {issuer: a, audiences: [x]}]\nallow_version_skew: true", "issuer URLs must be unique"},
+		{"no audiences", "oidc_issuers: [{issuer: a}]\nallow_version_skew: true", "audiences"},
 		{"empty audience", "oidc_issuers: [{issuer: a, audiences: ['']}]\nallow_version_skew: true", "audiences"},
 		{"unknown key", issuerConfig + "authorizaton_mode: noop", unknownFieldError},
 		{"unknown nested key", "oidc_issuers: [{issuer: a, audience: []}]", unknownFieldError},
@@ -156,9 +131,8 @@ func TestExtensionsConfigRejectsInvalidInput(t *testing.T) {
 		{"review TTL exceeds Go duration", issuerConfig + "token_review_cache_ttl: 9223372037s", "token_review_cache_ttl"},
 		{"invalid include namespace", issuerConfig + "include_namespaces: [Bad]", "include_namespaces"},
 		{"negative decision TTL", issuerConfig + "authorization_decision_ttl: -1s", "authorization_decision_ttl"},
-		{"missing chart release", "oidc_issuers: [{issuer: a}]", "chart_release"},
-		{"inline credential", issuerConfig + "egress_credentials: [{origin: https://example.com, token: inline}]", unknownFieldError},
-		{"Kubernetes secret binding", issuerConfig + "egress_credentials: [{origin: https://example.com, uri: 'ate-secret://k8s.io/default/name/key'}]", "external ate-secret URI"},
+		{"missing chart release", "oidc_issuers: [{issuer: a, audiences: [x]}]", "chart_release"},
+		{"process option", issuerConfig + "log_level: debug", unknownFieldError},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := parse(t, test.yaml)
@@ -169,27 +143,14 @@ func TestExtensionsConfigRejectsInvalidInput(t *testing.T) {
 
 func TestExtensionsConfigRefusesInvalidFlags(t *testing.T) {
 	for _, arguments := range [][]string{
-		{"--authorization-mode-typo", "x"},
+		{"--authorization-mode", "noop"},
 		{"extra"},
-		{"--token-review-cache-ttl", "soon"},
-		{"--oidc-issuers", `[{"issuer":"a","audience":["x"]}]`},
-		{"--oidc-issuers", `[], "authorizationMode":"noop"`},
 		{"--migrate-only"},
 		{"--convert-crs=backup"},
 	} {
 		_, err := parse(t, issuerConfig, arguments...)
 		require.Error(t, err, arguments)
 	}
-}
-
-func TestExtensionsConfigFilePath(t *testing.T) {
-	o, err := parse(t, issuerConfig+"config: controller.yaml")
-	require.NoError(t, err)
-	require.True(t, filepath.IsAbs(o.GetConfig()))
-	require.Equal(t, "controller.yaml", filepath.Base(o.GetConfig()))
-	o, err = parse(t, issuerConfig+"config: controller.yaml", "--config", "override.yaml")
-	require.NoError(t, err)
-	require.Equal(t, "override.yaml", o.GetConfig())
 }
 
 func TestAuthorizerConfigRefusesBadSelector(t *testing.T) {
@@ -199,31 +160,18 @@ func TestAuthorizerConfigRefusesBadSelector(t *testing.T) {
 	require.ErrorContains(t, err, "namespace_selector")
 }
 
-func TestEgressCompilerRefusesDuplicateBinding(t *testing.T) {
-	o, err := parse(t, issuerConfig, "--egress-credentials", `[
-		{"origin":"https://github.com","uri":"ate-secret://muster.example/github/git"},
-		{"origin":"https://GitHub.com.:443/","header":"Authorization","uri":"ate-secret://muster.example/github/api"}
-	]`)
-	require.NoError(t, err)
-	_, err = o.egressPolicyCompilers()
-	require.ErrorContains(t, err, "bound twice")
-}
-
 func TestBuild(t *testing.T) {
 	clientset := fake.NewClientset()
-	o, err := parse(t, issuerConfig, "--machine-caller", "agent-platform/workspace-manager")
+	o, err := parse(t, issuerConfig+"machine_callers: [agent-platform/workspace-manager]")
 	require.NoError(t, err)
 	authenticator, authorizer, err := build(o, clientset, []string{"team-a"})
 	require.NoError(t, err)
 	require.IsType(t, &authn.Authenticator{}, authenticator)
 	require.IsType(t, &authz.Authorizer{}, authorizer)
 
-	o, err = parse(t, issuerConfig, "--authorization-mode", "noop")
+	o, err = parse(t, issuerConfig+"authorization_mode: noop")
 	require.NoError(t, err)
 	_, authorizer, err = build(o, clientset, nil)
 	require.NoError(t, err)
 	require.Equal(t, auth.NoopAuthorizer{}, authorizer)
-	compilers, err := o.egressPolicyCompilers()
-	require.NoError(t, err)
-	require.Empty(t, compilers)
 }

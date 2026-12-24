@@ -13,13 +13,10 @@ import (
 	"testing"
 
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
-	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/kagent-extensions/internal/authn"
-	extensionsv1 "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1"
-	"github.com/giantswarm/kagent-extensions/internal/egress"
 )
 
 // forkControllerFile is the fork's own controller binary at the pinned commit.
@@ -27,16 +24,14 @@ const forkControllerFile = "core/cmd/controller/main.go"
 
 func TestControllerOptions(t *testing.T) {
 	authenticator, authorizer := &authn.Authenticator{}, auth.NoopAuthorizer{}
-	compilers := []egresspolicy.Compiler{&egress.CredentialCompiler{}}
 	for _, schema := range []string{"", "tenant"} {
-		options := controllerOptions(authenticator, authorizer, compilers, schema)
+		options := controllerOptions(authenticator, authorizer, schema)
 		require.Same(t, authenticator, options.Authenticator)
 		require.Equal(t, authorizer, options.Authorizer)
-		require.Equal(t, compilers, options.EgressPolicyCompilers)
+		require.Empty(t, options.EgressPolicyCompilers, "with a compiler, kagent refuses an unbound tokenPassthrough target")
 		requireSameSources(t, migrations.LineSources(schema), options.ExtraMigrations, schema)
 		require.NotEmpty(t, options.ExtraMigrations[0].Schema, schema)
 	}
-	require.Nil(t, controllerOptions(authenticator, authorizer, nil, "").EgressPolicyCompilers, "no compiler keeps upstream's unbound gateway targets")
 }
 
 // requireSameSources compares migration sources, their PreCheck by the
@@ -62,7 +57,7 @@ func funcPointer(f any) uintptr {
 
 // ownOptions are the app.Options fields this binary sets beyond the fork
 // controller's own.
-var ownOptions = []string{"Authorizer", "EgressPolicyCompilers"}
+var ownOptions = []string{"Authorizer"}
 
 // TestOptionsFollowTheForkController fails when the fork's controller sets an
 // app.Options field this binary does not, so a re-pin cannot drop one, or when
@@ -96,7 +91,7 @@ func TestOptionsFollowTheForkController(t *testing.T) {
 	})
 	require.NotEmpty(t, fork, "%s builds no app.Options literal: compare its options by hand", forkControllerFile)
 
-	options := reflect.ValueOf(controllerOptions(&authn.Authenticator{}, auth.NoopAuthorizer{}, []egresspolicy.Compiler{&egress.CredentialCompiler{}}, ""))
+	options := reflect.ValueOf(controllerOptions(&authn.Authenticator{}, auth.NoopAuthorizer{}, ""))
 	var ours []string
 	for i := range options.NumField() {
 		name := options.Type().Field(i).Name
@@ -129,7 +124,7 @@ func database(t *testing.T) string {
 }
 
 func TestLoadControllerConfig(t *testing.T) {
-	cfg, err := loadControllerConfig(options{&extensionsv1.ExtensionsConfig{Config: new(writeConfig(t, database(t)+"kubernetes: {namespace: kagent, watchNamespaces: [org-acme, public-agents]}")), LogLevel: new("debug")}})
+	cfg, err := loadControllerConfig(options{controllerConfig: writeConfig(t, database(t)+"kubernetes: {namespace: kagent, watchNamespaces: [org-acme, public-agents]}"), logLevel: new("debug")})
 	require.NoError(t, err)
 	require.Equal(t, []string{"org-acme", publicAgentsNamespace}, cfg.GetKubernetes().GetWatchNamespaces())
 	require.Equal(t, "debug", cfg.GetLogging().GetLevel(), "--log-level overrides the file")
@@ -144,7 +139,7 @@ func TestLoadControllerConfigRefuses(t *testing.T) {
 		"missing database secret":        {"database: {readWrite: {urlFile: /nonexistent/url, role: kagent}, skipMigrations: true}", "/nonexistent/url"},
 		"no database":                    {"{}", "database.read_write"},
 	} {
-		_, err := loadControllerConfig(options{&extensionsv1.ExtensionsConfig{Config: new(writeConfig(t, test.content))}})
+		_, err := loadControllerConfig(options{controllerConfig: writeConfig(t, test.content)})
 		require.ErrorContains(t, err, test.reason, name)
 	}
 }

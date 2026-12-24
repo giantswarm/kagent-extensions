@@ -29,7 +29,7 @@ func parseForkVersion(content string) (forkRelease, error) {
 // the fork release the binary embeds: the chart's Deployment, CRDs and
 // configuration are written for its own controller, and the controller
 // migrates the database at start. The chart names no release to its
-// controller, so the installation passes it as --chart-release. Build metadata
+// controller, so the installation names it as chartRelease. Build metadata
 // (helm-controller's +<digest>) and a leading v are ignored.
 func checkChartRelease(fork forkRelease, release string, allowSkew bool) error {
 	chart := strings.TrimPrefix(release, "v")
@@ -38,7 +38,7 @@ func checkChartRelease(fork forkRelease, release string, allowSkew bool) error {
 	case allowSkew:
 		return nil
 	case chart == "":
-		return fmt.Errorf("--chart-release is not set, so the kagent chart's release is unknown; this binary is built on fork release %s (--allow-version-skew runs it anyway)", fork.version)
+		return fmt.Errorf("chartRelease is not set, so the kagent chart's release is unknown; this binary is built on fork release %s (--allow-version-skew runs it anyway)", fork.version)
 	case chart != fork.version:
 		return fmt.Errorf("the kagent chart is release %s but this binary is built on fork release %s: run the kagent-extensions image of release %s (--allow-version-skew runs it anyway)", chart, fork.version, chart)
 	default:

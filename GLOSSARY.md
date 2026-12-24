@@ -4,20 +4,21 @@
 caller, the session reader, or the controller itself. The authenticator
 decides which from the bearer token alone.
 
-**Person**: a caller whose token comes from one of `--oidc-issuers`.
+**Person**: a caller whose token comes from one of `oidcIssuers`.
 
-**Machine caller**: a ServiceAccount listed in `--machine-caller`, checked
-with a `TokenReview` for `--machine-audience`.
+**Machine caller**: a ServiceAccount listed in `machineCallers`, checked
+with a `TokenReview` for `machineAudience`.
 
-**Session reader**: the one ServiceAccount (`--session-reader`) allowed to
+**Session reader**: the one ServiceAccount (`sessionReader`) allowed to
 read any Session by its ID, and nothing else.
 
 **Principal**: the caller as the controller stores it on its records. For a
-person, the user ID and groups exactly as the token has them, with no prefix.
+person, the user ID exactly as the token has it, with no prefix. Groups are part
+of the reviewed subject only.
 
 **Reviewed subject**: the user and groups put in a SubjectAccessReview. They
 are what the API server itself would see for the same token: for a person,
-the names with the `--oidc-*-prefix` prefixes plus `system:authenticated`; for
+the names with the `oidcUsernamePrefix` and `oidcGroupsPrefix` prefixes plus `system:authenticated`; for
 a machine, the names the API server gave it. The authenticator works them out
 and the session carries them (`ReviewedAs`). A person whose prefixed name
 starts with `system:` has none.

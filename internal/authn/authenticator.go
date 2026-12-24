@@ -127,9 +127,6 @@ func New(config Config, reviews TokenReviewer) (*Authenticator, error) {
 		if _, duplicate := a.people[issuer.URL]; duplicate {
 			return nil, fmt.Errorf("issuer %q is configured twice", issuer.URL)
 		}
-		if len(issuer.Audiences) == 0 {
-			slog.Warn("the issuer has no audiences: a token of any of its clients identifies a person", "issuer", issuer.URL)
-		}
 		a.people[issuer.URL] = newIssuerVerifier(issuer, config.HTTPClient, config.Now)
 	}
 	if machines {
@@ -151,9 +148,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, headers http.Header, _
 }
 
 func (a *Authenticator) authenticate(ctx context.Context, headers http.Header) (auth.Session, error) {
-	authHeader := headers.Get("Authorization")
-	token, ok := strings.CutPrefix(authHeader, "Bearer ")
-	if !ok || token == "" {
+	// The scheme is case-insensitive (RFC 9110 section 11.1).
+	scheme, token, _ := strings.Cut(headers.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
 		return nil, fmt.Errorf("%w: no bearer token", ErrUnauthenticated)
 	}
 	unverified, err := peekClaims(token)

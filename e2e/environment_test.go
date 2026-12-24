@@ -228,6 +228,7 @@ func (e *environment) runBinary(t *testing.T, settings *configv1.ExtensionsConfi
 	})
 	replacement := *original.DeepCopy()
 	replacement.Image = e.image
+	replacement.Args = append(replacement.Args, "--log-level=debug")
 	replacement.VolumeMounts = append(replacement.VolumeMounts, corev1.VolumeMount{
 		Name: configMap.Name, MountPath: "/etc/kagent-extensions", ReadOnly: true,
 	})

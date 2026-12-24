@@ -39,12 +39,8 @@ type ExtensionsConfig struct {
 	NamespaceSelector        string                 `protobuf:"bytes,11,opt,name=namespace_selector,json=namespaceSelector,proto3" json:"namespace_selector,omitempty"`
 	IncludeNamespaces        []string               `protobuf:"bytes,12,rep,name=include_namespaces,json=includeNamespaces,proto3" json:"include_namespaces,omitempty"`
 	AuthorizationDecisionTtl *durationpb.Duration   `protobuf:"bytes,13,opt,name=authorization_decision_ttl,json=authorizationDecisionTtl,proto3" json:"authorization_decision_ttl,omitempty"`
-	EgressCredentials        []*EgressCredential    `protobuf:"bytes,14,rep,name=egress_credentials,json=egressCredentials,proto3" json:"egress_credentials,omitempty"`
-	Config                   *string                `protobuf:"bytes,15,opt,name=config,proto3,oneof" json:"config,omitempty"`
-	CheckConfig              bool                   `protobuf:"varint,16,opt,name=check_config,json=checkConfig,proto3" json:"check_config,omitempty"`
-	LogLevel                 *string                `protobuf:"bytes,17,opt,name=log_level,json=logLevel,proto3,oneof" json:"log_level,omitempty"`
-	ChartRelease             string                 `protobuf:"bytes,18,opt,name=chart_release,json=chartRelease,proto3" json:"chart_release,omitempty"`
-	AllowVersionSkew         bool                   `protobuf:"varint,19,opt,name=allow_version_skew,json=allowVersionSkew,proto3" json:"allow_version_skew,omitempty"`
+	ChartRelease             string                 `protobuf:"bytes,14,opt,name=chart_release,json=chartRelease,proto3" json:"chart_release,omitempty"`
+	AllowVersionSkew         bool                   `protobuf:"varint,15,opt,name=allow_version_skew,json=allowVersionSkew,proto3" json:"allow_version_skew,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -170,34 +166,6 @@ func (x *ExtensionsConfig) GetAuthorizationDecisionTtl() *durationpb.Duration {
 	return nil
 }
 
-func (x *ExtensionsConfig) GetEgressCredentials() []*EgressCredential {
-	if x != nil {
-		return x.EgressCredentials
-	}
-	return nil
-}
-
-func (x *ExtensionsConfig) GetConfig() string {
-	if x != nil && x.Config != nil {
-		return *x.Config
-	}
-	return ""
-}
-
-func (x *ExtensionsConfig) GetCheckConfig() bool {
-	if x != nil {
-		return x.CheckConfig
-	}
-	return false
-}
-
-func (x *ExtensionsConfig) GetLogLevel() string {
-	if x != nil && x.LogLevel != nil {
-		return *x.LogLevel
-	}
-	return ""
-}
-
 func (x *ExtensionsConfig) GetChartRelease() string {
 	if x != nil {
 		return x.ChartRelease
@@ -213,10 +181,13 @@ func (x *ExtensionsConfig) GetAllowVersionSkew() bool {
 }
 
 type OIDCIssuer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Issuer        string                 `protobuf:"bytes,1,opt,name=issuer,proto3" json:"issuer,omitempty"`
-	Audiences     []string               `protobuf:"bytes,2,rep,name=audiences,proto3" json:"audiences,omitempty"`
-	JwksUrl       string                 `protobuf:"bytes,3,opt,name=jwks_url,json=jwksURL,proto3" json:"jwks_url,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Issuer string                 `protobuf:"bytes,1,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	// The client IDs a token of the issuer must name one of in aud.
+	Audiences []string `protobuf:"bytes,2,rep,name=audiences,proto3" json:"audiences,omitempty"`
+	// Where the issuer's keys are read instead of the jwks_uri of its discovery
+	// document. An in-cluster http URL is accepted.
+	JwksUrl       string `protobuf:"bytes,3,opt,name=jwks_url,json=jwksUrl,proto3" json:"jwks_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -272,87 +243,11 @@ func (x *OIDCIssuer) GetJwksUrl() string {
 	return ""
 }
 
-type EgressCredential struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Origin        string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`
-	PathPrefix    string                 `protobuf:"bytes,2,opt,name=path_prefix,json=pathPrefix,proto3" json:"path_prefix,omitempty"`
-	Header        string                 `protobuf:"bytes,3,opt,name=header,proto3" json:"header,omitempty"`
-	Prefix        string                 `protobuf:"bytes,4,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	Uri           string                 `protobuf:"bytes,5,opt,name=uri,proto3" json:"uri,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *EgressCredential) Reset() {
-	*x = EgressCredential{}
-	mi := &file_kagent_extensions_config_v1_extensions_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EgressCredential) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EgressCredential) ProtoMessage() {}
-
-func (x *EgressCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_extensions_config_v1_extensions_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EgressCredential.ProtoReflect.Descriptor instead.
-func (*EgressCredential) Descriptor() ([]byte, []int) {
-	return file_kagent_extensions_config_v1_extensions_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *EgressCredential) GetOrigin() string {
-	if x != nil {
-		return x.Origin
-	}
-	return ""
-}
-
-func (x *EgressCredential) GetPathPrefix() string {
-	if x != nil {
-		return x.PathPrefix
-	}
-	return ""
-}
-
-func (x *EgressCredential) GetHeader() string {
-	if x != nil {
-		return x.Header
-	}
-	return ""
-}
-
-func (x *EgressCredential) GetPrefix() string {
-	if x != nil {
-		return x.Prefix
-	}
-	return ""
-}
-
-func (x *EgressCredential) GetUri() string {
-	if x != nil {
-		return x.Uri
-	}
-	return ""
-}
-
 var File_kagent_extensions_config_v1_extensions_proto protoreflect.FileDescriptor
 
 const file_kagent_extensions_config_v1_extensions_proto_rawDesc = "" +
 	"\n" +
-	",kagent/extensions/config/v1/extensions.proto\x12\x1bkagent.extensions.config.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xde\x13\n" +
+	",kagent/extensions/config/v1/extensions.proto\x12\x1bkagent.extensions.config.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xdb\x11\n" +
 	"\x10ExtensionsConfig\x12T\n" +
 	"\foidc_issuers\x18\x01 \x03(\v2'.kagent.extensions.config.v1.OIDCIssuerB\b\xbaH\x05\x92\x01\x02\b\x01R\voidcIssuers\x12<\n" +
 	"\x13oidc_username_claim\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\x11oidcUsernameClaim\x88\x01\x01\x12/\n" +
@@ -370,13 +265,9 @@ const file_kagent_extensions_config_v1_extensions_proto_rawDesc = "" +
 	"kubernetesR\x04noopH\x03R\x11authorizationMode\x88\x01\x01\x12V\n" +
 	"\x12namespace_selector\x18\v \x01(\tB'\xbaH$r\"2 ^[a-zA-Z0-9._/!=(),<> \\t\\r\\n-]*$R\x11namespaceSelector\x12\\\n" +
 	"\x12include_namespaces\x18\f \x03(\tB-\xbaH*\x92\x01'\"%r#\x18?2\x1f^[a-z0-9]([a-z0-9-]*[a-z0-9])?$R\x11includeNamespaces\x12o\n" +
-	"\x1aauthorization_decision_ttl\x18\r \x01(\v2\x19.google.protobuf.DurationB\x16\xbaH\x13\xaa\x01\x10\"\f\b\x84\xfa\x85\xae\"\x10\x84\xad˗\x032\x00R\x18authorizationDecisionTtl\x12\\\n" +
-	"\x12egress_credentials\x18\x0e \x03(\v2-.kagent.extensions.config.v1.EgressCredentialR\x11egressCredentials\x12$\n" +
-	"\x06config\x18\x0f \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x04R\x06config\x88\x01\x01\x12!\n" +
-	"\fcheck_config\x18\x10 \x01(\bR\vcheckConfig\x12A\n" +
-	"\tlog_level\x18\x11 \x01(\tB\x1f\xbaH\x1cr\x1aR\x05debugR\x04infoR\x04warnR\x05errorH\x05R\blogLevel\x88\x01\x01\x12#\n" +
-	"\rchart_release\x18\x12 \x01(\tR\fchartRelease\x12,\n" +
-	"\x12allow_version_skew\x18\x13 \x01(\bR\x10allowVersionSkew:\xd6\x04\xbaH\xd2\x04\x1ao\n" +
+	"\x1aauthorization_decision_ttl\x18\r \x01(\v2\x19.google.protobuf.DurationB\x16\xbaH\x13\xaa\x01\x10\"\f\b\x84\xfa\x85\xae\"\x10\x84\xad˗\x032\x00R\x18authorizationDecisionTtl\x12#\n" +
+	"\rchart_release\x18\x0e \x01(\tR\fchartRelease\x12,\n" +
+	"\x12allow_version_skew\x18\x0f \x01(\bR\x10allowVersionSkew:\xd6\x04\xbaH\xd2\x04\x1ao\n" +
 	"\x1aoidc_issuers.unique_issuer\x12\x1aissuer URLs must be unique\x1a5this.oidc_issuers.map(issuer, issuer.issuer).unique()\x1a\xb3\x01\n" +
 	"\x19machine_audience.required\x127machine callers and the session reader need an audience\x1a](size(this.machine_callers) == 0 && this.session_reader == '') || this.machine_audience != ''\x1a\x9c\x01\n" +
 	"\x17session_reader.separate\x124the session reader must not also be a machine caller\x1aKthis.session_reader == '' || !(this.session_reader in this.machine_callers)\x1a\x89\x01\n" +
@@ -384,25 +275,12 @@ const file_kagent_extensions_config_v1_extensions_proto_rawDesc = "" +
 	"\x14_oidc_username_claimB\x14\n" +
 	"\x12_oidc_groups_claimB\x13\n" +
 	"\x11_machine_audienceB\x15\n" +
-	"\x13_authorization_modeB\t\n" +
-	"\a_configB\f\n" +
-	"\n" +
-	"_log_level\"t\n" +
+	"\x13_authorization_mode\"v\n" +
 	"\n" +
 	"OIDCIssuer\x12\x1f\n" +
-	"\x06issuer\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06issuer\x12*\n" +
-	"\taudiences\x18\x02 \x03(\tB\f\xbaH\t\x92\x01\x06\"\x04r\x02\x10\x01R\taudiences\x12\x19\n" +
-	"\bjwks_url\x18\x03 \x01(\tR\ajwksURL\"\xc9\b\n" +
-	"\x10EgressCredential\x12H\n" +
-	"\x06origin\x18\x01 \x01(\tB0\xbaH-r+2)^(?i:https)://[a-zA-Z0-9.-]+(:[0-9]+)?/?$R\x06origin\x12\xbe\x02\n" +
-	"\vpath_prefix\x18\x02 \x01(\tB\x9c\x02\xbaH\x98\x02\xba\x01\x94\x02\n" +
-	"\x14path_prefix.segments\x12[expected an absolute path of at most 1024 characters without empty, dot or dot-dot segments\x1a\x9e\x01this == '' || (size(this) <= 1024 && this.matches('^/[a-zA-Z0-9._~/-]*$') && !this.contains('//') && !this.split('/').exists(segment, segment in ['.', '..']))R\n" +
-	"pathPrefix\x12\xf2\x02\n" +
-	"\x06header\x18\x03 \x01(\tB\xd9\x02\xbaH\xd5\x02\xba\x01\xd1\x02\n" +
-	"\x11header.credential\x12-expected a header that can carry a credential\x1a\x8c\x02this == '' || (size(this) <= 256 && this.matches(\"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$\") && !(this.lowerAscii() in ['host', 'connection', 'content-length', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'proxy-authorization', 'proxy-authenticate', 'cookie']))R\x06header\x12;\n" +
-	"\x06prefix\x18\x04 \x01(\tB#\xbaH r\x1e2\x1c^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$R\x06prefix\x12\xf7\x01\n" +
-	"\x03uri\x18\x05 \x01(\tB\xe4\x01\xbaH\xe0\x01\xba\x01\xdc\x01\n" +
-	"\furi.provider\x12Cexpected an external ate-secret URI with at least two path segments\x1a\x86\x01this.matches('^(?i:ate-secret)://[a-z0-9.-]+/[^/%?#]+/[^/%?#]+(/[^/%?#]+)*$') && !this.lowerAscii().startsWith('ate-secret://k8s.io/')R\x03uriBbZ`github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1;configv1b\x06proto3"
+	"\x06issuer\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06issuer\x12,\n" +
+	"\taudiences\x18\x02 \x03(\tB\x0e\xbaH\v\x92\x01\b\b\x01\"\x04r\x02\x10\x01R\taudiences\x12\x19\n" +
+	"\bjwks_url\x18\x03 \x01(\tR\ajwksUrlBbZ`github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1;configv1b\x06proto3"
 
 var (
 	file_kagent_extensions_config_v1_extensions_proto_rawDescOnce sync.Once
@@ -416,23 +294,21 @@ func file_kagent_extensions_config_v1_extensions_proto_rawDescGZIP() []byte {
 	return file_kagent_extensions_config_v1_extensions_proto_rawDescData
 }
 
-var file_kagent_extensions_config_v1_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_kagent_extensions_config_v1_extensions_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_kagent_extensions_config_v1_extensions_proto_goTypes = []any{
 	(*ExtensionsConfig)(nil),    // 0: kagent.extensions.config.v1.ExtensionsConfig
 	(*OIDCIssuer)(nil),          // 1: kagent.extensions.config.v1.OIDCIssuer
-	(*EgressCredential)(nil),    // 2: kagent.extensions.config.v1.EgressCredential
-	(*durationpb.Duration)(nil), // 3: google.protobuf.Duration
+	(*durationpb.Duration)(nil), // 2: google.protobuf.Duration
 }
 var file_kagent_extensions_config_v1_extensions_proto_depIdxs = []int32{
 	1, // 0: kagent.extensions.config.v1.ExtensionsConfig.oidc_issuers:type_name -> kagent.extensions.config.v1.OIDCIssuer
-	3, // 1: kagent.extensions.config.v1.ExtensionsConfig.token_review_cache_ttl:type_name -> google.protobuf.Duration
-	3, // 2: kagent.extensions.config.v1.ExtensionsConfig.authorization_decision_ttl:type_name -> google.protobuf.Duration
-	2, // 3: kagent.extensions.config.v1.ExtensionsConfig.egress_credentials:type_name -> kagent.extensions.config.v1.EgressCredential
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	2, // 1: kagent.extensions.config.v1.ExtensionsConfig.token_review_cache_ttl:type_name -> google.protobuf.Duration
+	2, // 2: kagent.extensions.config.v1.ExtensionsConfig.authorization_decision_ttl:type_name -> google.protobuf.Duration
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_kagent_extensions_config_v1_extensions_proto_init() }
@@ -447,7 +323,7 @@ func file_kagent_extensions_config_v1_extensions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_extensions_config_v1_extensions_proto_rawDesc), len(file_kagent_extensions_config_v1_extensions_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

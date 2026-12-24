@@ -99,7 +99,6 @@ func TestAuthorization(t *testing.T) {
 		SessionReader:   env.namespace + "/" + readerAccount,
 		MachineAudience: new(machineAudience),
 		ChartRelease:    forkRelease(t),
-		LogLevel:        new("debug"),
 	})
 	conn := env.controllerConn(t)
 	harnesses := apiv1.NewHarnessServiceClient(conn)

@@ -14,19 +14,21 @@ import (
 )
 
 // Issuer is an OpenID Connect issuer whose tokens identify people, and the
-// audiences (client IDs) a token of it must name one of. Without audiences a
-// token of any client of the issuer is accepted.
+// audiences (client IDs) a token of it must name one of (RFC 9068 section 4).
 type Issuer struct {
-	URL       string   `json:"issuer"`
-	Audiences []string `json:"audiences"`
+	URL       string
+	Audiences []string
 	// JWKSURL, when set, is where the issuer's keys are read instead of the
 	// jwks_uri of its discovery document: an in-cluster address of the issuer.
-	JWKSURL string `json:"jwksURL,omitempty"`
+	JWKSURL string
 }
 
 func (i Issuer) validate() error {
 	if i.URL == "" {
 		return errors.New("an issuer needs its URL")
+	}
+	if len(i.Audiences) == 0 {
+		return fmt.Errorf("issuer %q needs an audience: without one a token of any of its clients identifies a person", i.URL)
 	}
 	if slices.Contains(i.Audiences, "") {
 		return fmt.Errorf("issuer %q has an empty audience", i.URL)
@@ -63,7 +65,7 @@ func newIssuerVerifier(issuer Issuer, client *http.Client, now func() time.Time)
 }
 
 // verify returns the claims of a token the issuer signed, that has not
-// expired and that names one of the issuer's audiences, if it has any.
+// expired and that names one of the issuer's audiences.
 func (v *issuerVerifier) verify(ctx context.Context, raw string) (map[string]any, error) {
 	verifier, err := v.idTokenVerifier(ctx)
 	if err != nil {
@@ -73,7 +75,7 @@ func (v *issuerVerifier) verify(ctx context.Context, raw string) (map[string]any
 	if err != nil {
 		return nil, err
 	}
-	if len(v.issuer.Audiences) > 0 && !slices.ContainsFunc(token.Audience, func(audience string) bool { return slices.Contains(v.issuer.Audiences, audience) }) {
+	if !slices.ContainsFunc(token.Audience, func(audience string) bool { return slices.Contains(v.issuer.Audiences, audience) }) {
 		return nil, fmt.Errorf("the token names none of the audiences of issuer %q", v.issuer.URL)
 	}
 	claims := map[string]any{}

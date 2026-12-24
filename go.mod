@@ -11,7 +11,6 @@ require (
 	github.com/stretchr/testify v1.12.1
 	go.ate.dev/substrate v1.0.0
 	golang.org/x/mod v0.44.0
-	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
@@ -209,6 +208,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.6 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
@@ -247,8 +247,8 @@ require (
 
 // The fork keeps upstream's module path, so the binary imports upstream's
 // packages by name and the replace swaps in the fork at a pinned commit.
-replace github.com/kagent-dev/kagent/go => github.com/giantswarm/kagent-upstream/go v0.0.0-20261217150853-a76f7e319596
+replace github.com/kagent-dev/kagent/go => github.com/giantswarm/kagent-upstream/go v0.0.0-20261223110928-fad53e18d618
 
 // A dependency's replace lines do not apply to the main module, so the fork's
 // own replace block is copied here and must follow it at every re-pin.
-replace go.ate.dev/substrate => github.com/giantswarm/substrate v1.19.0-rc.2.0.20261214152618-00933ad81e99
+replace go.ate.dev/substrate => github.com/giantswarm/substrate v0.0.0-20261222232748-3bc550972df0

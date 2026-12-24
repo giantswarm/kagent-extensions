@@ -14,7 +14,6 @@ import (
 	"github.com/kagent-dev/kagent/go/core/pkg/app"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 	"github.com/kagent-dev/kagent/go/core/pkg/config"
-	"github.com/kagent-dev/kagent/go/core/pkg/egresspolicy"
 	"github.com/kagent-dev/kagent/go/core/pkg/migrations"
 	"k8s.io/client-go/kubernetes"
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/client/config"
@@ -46,11 +45,7 @@ func run(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	compilers, err := o.egressPolicyCompilers()
-	if err != nil {
-		return err
-	}
-	if o.GetCheckConfig() {
+	if o.checkConfig {
 		_, err := o.authenticatorConfig()
 		if err != nil {
 			return err
@@ -72,7 +67,7 @@ func run(arguments []string) error {
 		return err
 	}
 	podTelemetryDefaults(cfg, os.Getenv)
-	if err := app.Run(ctx, cfg, controllerOptions(authenticator, authorizer, compilers, cfg.GetDatabase().GetSchema())); err != nil {
+	if err := app.Run(ctx, cfg, controllerOptions(authenticator, authorizer, cfg.GetDatabase().GetSchema())); err != nil {
 		slog.Default().ErrorContext(ctx, "controller stopped", "error", err)
 		return err
 	}
@@ -84,12 +79,12 @@ func run(arguments []string) error {
 // file, and the Secret files it names readable before anything starts.
 func loadControllerConfig(o options) (*configv1.ControllerConfig, error) {
 	cfg := &configv1.ControllerConfig{}
-	if err := config.Load(o.GetConfig(), cfg); err != nil {
+	if err := config.Load(o.controllerConfig, cfg); err != nil {
 		return nil, err
 	}
 	config.DefaultController(cfg)
-	if o.LogLevel != nil {
-		cfg.Logging.Level = o.LogLevel
+	if o.logLevel != nil {
+		cfg.Logging.Level = o.logLevel
 	}
 	if err := config.Validate(cfg); err != nil {
 		return nil, err
@@ -97,7 +92,7 @@ func loadControllerConfig(o options) (*configv1.ControllerConfig, error) {
 	if cfg.GetServer().GetAuth().GetServiceAccount() != nil {
 		return nil, errors.New("server.auth.serviceAccount is set: the controller would verify ServiceAccount tokens before this binary's authenticator and admit any ServiceAccount; leave it unset and name machine callers in extensions.yaml")
 	}
-	config.ResolveControllerPaths(cfg, o.GetConfig())
+	config.ResolveControllerPaths(cfg, o.controllerConfig)
 	paths := []string{cfg.GetDatabase().GetReadWrite().GetUrlFile(), cfg.GetPush().GetSigningPrivateKeyFile()}
 	// The owner login is unused when migrations are skipped, and its Secret may not be mounted.
 	if !cfg.GetDatabase().GetSkipMigrations() {
@@ -115,20 +110,19 @@ func loadControllerConfig(o options) (*configv1.ControllerConfig, error) {
 }
 
 // controllerOptions are the options the fork's own controller runs with, plus
-// the authorizer and the egress policy compilers this binary adds: the line's
+// the authorizer this binary adds: the line's
 // migrations run after the built-in ones in the controller's database schema,
 // so a database migrated by this binary is at the same version as one migrated
 // by the fork's controller.
-func controllerOptions(authenticator auth.AuthProvider, authorizer auth.CollectionAuthorizer, compilers []egresspolicy.Compiler, schema string) app.Options {
+func controllerOptions(authenticator auth.AuthProvider, authorizer auth.CollectionAuthorizer, schema string) app.Options {
 	return app.Options{
-		Authenticator:         authenticator,
-		Authorizer:            authorizer,
-		ExtraMigrations:       migrations.LineSources(schema),
-		EgressPolicyCompilers: compilers,
+		Authenticator:   authenticator,
+		Authorizer:      authorizer,
+		ExtraMigrations: migrations.LineSources(schema),
 	}
 }
 
-// build makes the controller's authenticator and authorizer from the flags,
+// build makes the controller's authenticator and authorizer from the settings,
 // reviewing with clientset.
 func build(o options, clientset kubernetes.Interface, watchNamespaces []string) (auth.AuthProvider, auth.CollectionAuthorizer, error) {
 	authenticatorConfig, err := o.authenticatorConfig()

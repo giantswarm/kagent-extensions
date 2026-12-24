@@ -70,43 +70,20 @@ message ExtensionsConfig {
       nanos: 854775428
     }
   }];
-  repeated EgressCredential egress_credentials = 14;
-  optional string config = 15 [(buf.validate.field).string.min_len = 1];
-  bool check_config = 16;
-  optional string log_level = 17 [(buf.validate.field).string = {
-    in: [
-      "debug",
-      "info",
-      "warn",
-      "error"
-    ]
-  }];
-  string chart_release = 18;
-  bool allow_version_skew = 19;
+  string chart_release = 14;
+  bool allow_version_skew = 15;
 }
 
 message OIDCIssuer {
   string issuer = 1 [(buf.validate.field).string.min_len = 1];
-  repeated string audiences = 2 [(buf.validate.field).repeated.items.string.min_len = 1];
-  string jwks_url = 3 [json_name = "jwksURL"];
-}
-
-message EgressCredential {
-  string origin = 1 [(buf.validate.field).string.pattern = "^(?i:https)://[a-zA-Z0-9.-]+(:[0-9]+)?/?$"];
-  string path_prefix = 2 [(buf.validate.field).cel = {
-    id: "path_prefix.segments"
-    message: "expected an absolute path of at most 1024 characters without empty, dot or dot-dot segments"
-    expression: "this == '' || (size(this) <= 1024 && this.matches('^/[a-zA-Z0-9._~/-]*$') && !this.contains('//') && !this.split('/').exists(segment, segment in ['.', '..']))"
+  // The client IDs a token of the issuer must name one of in aud.
+  repeated string audiences = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    items: {
+      string: {min_len: 1}
+    }
   }];
-  string header = 3 [(buf.validate.field).cel = {
-    id: "header.credential"
-    message: "expected a header that can carry a credential"
-    expression: "this == '' || (size(this) <= 256 && this.matches(\"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$\") && !(this.lowerAscii() in ['host', 'connection', 'content-length', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'proxy-authorization', 'proxy-authenticate', 'cookie']))"
-  }];
-  string prefix = 4 [(buf.validate.field).string.pattern = "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"];
-  string uri = 5 [(buf.validate.field).cel = {
-    id: "uri.provider"
-    message: "expected an external ate-secret URI with at least two path segments"
-    expression: "this.matches('^(?i:ate-secret)://[a-z0-9.-]+/[^/%?#]+/[^/%?#]+(/[^/%?#]+)*$') && !this.lowerAscii().startsWith('ate-secret://k8s.io/')"
-  }];
+  // Where the issuer's keys are read instead of the jwks_uri of its discovery
+  // document. An in-cluster http URL is accepted.
+  string jwks_url = 3;
 }
