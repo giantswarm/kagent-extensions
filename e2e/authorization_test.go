@@ -63,10 +63,6 @@ const (
 	verbList   = "list"
 	verbDelete = "delete"
 	keysName   = "keys"
-
-	// anotherCreatorsRefusal is the session service's answer to a delete of
-	// another creator's Session that the authorizer refuses.
-	anotherCreatorsRefusal = "Not authorized to delete another creator's Session"
 )
 
 // TestAuthorization runs the controller as the binary and proves, over the
@@ -82,8 +78,9 @@ const (
 //   - the session reader may get a Session by ID and nothing else;
 //   - a Session another caller created is deleted only by a caller RBAC
 //     grants a cluster-wide delete of sessions: a ServiceAccount granted the
-//     cluster-wide list alone, and another person, are refused, and a person
-//     deletes their own with no grant. This needs a ready Agent (agentEnv).
+//     cluster-wide list alone, and another person, are answered as if it did
+//     not exist, and a person deletes their own with no grant. This needs a
+//     ready Agent (agentEnv).
 //
 // It rolls the controller twice, so it stays sequential.
 func TestAuthorization(t *testing.T) {
@@ -162,7 +159,7 @@ func TestAuthorization(t *testing.T) {
 		require.Equal(t, codes.PermissionDenied, createSession(masters))
 	})
 
-	t.Run("a token the issuer did not mint for a configured audience is refused", func(t *testing.T) {
+	t.Run("a token the issuer did not issue for a configured audience is refused", func(t *testing.T) {
 		otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
 		require.NoError(t, err)
 		for name, token := range map[string]string{
@@ -234,20 +231,30 @@ func TestAuthorization(t *testing.T) {
 			// The grant is in effect: the ServiceAccount lists the Session.
 			require.Contains(t, allCreatorsSessions(t, ctx, sessions, env.agent), listed, "the all-creators list lacks the Session")
 			err := deleteSession(ctx, sessions, listed)
-			require.Equal(t, codes.PermissionDenied, status.Code(err), "DeleteSession() error = %v", err)
-			require.Equal(t, anotherCreatorsRefusal, status.Convert(err).Message())
+			requireSameAsMissing(t, ctx, sessions, err)
 			require.Equal(t, codes.OK, exists(listed), "the refused delete removed the Session")
 		})
 
 		t.Run("a person deletes only their own", func(t *testing.T) {
-			err := deleteSession(person(unboundUser), sessions, owned)
-			require.Equal(t, codes.PermissionDenied, status.Code(err), "DeleteSession() error = %v", err)
-			require.Equal(t, anotherCreatorsRefusal, status.Convert(err).Message())
+			ctx := person(unboundUser)
+			err := deleteSession(ctx, sessions, owned)
+			requireSameAsMissing(t, ctx, sessions, err)
 			require.Equal(t, codes.OK, exists(owned), "the refused delete removed the Session")
 			require.NoError(t, deleteSession(creator, sessions, owned))
 			require.Equal(t, codes.NotFound, exists(owned), "the Session outlived its delete")
 		})
 	})
+}
+
+// requireSameAsMissing requires refusal, the answer to a delete of another
+// creator's Session, to be the answer to a delete of a Session that does not
+// exist: a refusal does not tell the caller that the Session exists.
+func requireSameAsMissing(t *testing.T, ctx context.Context, sessions apiv1.SessionServiceClient, refusal error) {
+	t.Helper()
+	require.Equal(t, codes.NotFound, status.Code(refusal), "DeleteSession() error = %v", refusal)
+	missing := deleteSession(ctx, sessions, uuid.NewString())
+	require.Equal(t, status.Convert(missing).Message(), status.Convert(refusal).Message())
+	require.Equal(t, codes.NotFound, status.Code(missing), "DeleteSession() error = %v", missing)
 }
 
 // startSession starts a Session named marker on the Agent of agentEnv as the
