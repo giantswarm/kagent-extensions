@@ -81,8 +81,7 @@ jobs:
           echo "KAGENT_RELEASE=${release#v}" | tee -a "$GITHUB_ENV"
           echo "FORK_COMMIT=${commit}" | tee -a "$GITHUB_ENV"
       - name: Checkout the fork release
-        # Its Kind setup, its kagent CLI (the installer), its development
-        # PostgreSQL and its Substrate pin.
+        # Its Kind setup, its kagent CLI (the installer) and its Substrate pin.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: giantswarm/kagent-upstream
@@ -187,54 +186,61 @@ jobs:
       - name: Install kagent
         env:
           OPENAI_API_KEY: fake
-          # Docker Hub's image, through its public cache.
-          KAGENT_BUNDLED_POSTGRES_IMAGE: mirror.gcr.io/library/postgres:18-alpine
-          KAGENT_HELM_REPO: oci://${{ env.KAGENT_REGISTRY }}/helm/
-          KAGENT_HELM_VERSION: ${{ env.KAGENT_RELEASE }}
-          KAGENT_HELM_EXTRA_ARGS: >-
-            --set ui.replicas=0
-            --set kmcp.enabled=false
-            --set kagent-tools.enabled=false
-            --set grafana-mcp.enabled=false
-            --set substrateWorkerPool.create=true
-            --set substrateWorkerPool.replicas=4
-            --set substrateWorkerPool.sandboxClass=gvisor
-            --set substrateWorkerPool.workerImage=${{ env.SUBSTRATE_IMAGE_REGISTRY }}/ateom-gvisor:${{ env.SUBSTRATE_VERSION }}
-            --set harness.create=true
-            --set harness.snapshotLocation=gs://ate-snapshots/kagent/
-            --set database.postgres.role=
-          KAGENT_SUBSTRATE_HELM_EXTRA_ARGS: >-
-            --set ateApi.extraArgs[0]=--template-resync-interval=250ms
         run: |
-          # The line's Substrate signs no certificates for the CLI's bundled PostgreSQL.
-          bash kagent-upstream/scripts/fork/dev-postgres.sh kagent
-          KAGENT_SUBSTRATE_HELM_REPO="${SUBSTRATE_REPO}/" KAGENT_SUBSTRATE_HELM_VERSION="${SUBSTRATE_VERSION}" \
-            "$RUNNER_TEMP/kagent" install --namespace kagent --skip-database-setup
+          cat > "$RUNNER_TEMP/kagent-values.yaml" <<EOF
+          ui:
+            enabled: false
+          substrateWorkerPool:
+            create: true
+            replicas: 4
+            sandboxClass: gvisor
+            workerImage: ${SUBSTRATE_IMAGE_REGISTRY}/ateworker-gvisor:${SUBSTRATE_VERSION}
+          harnesses:
+            enabled: true
+          EOF
+          cat > "$RUNNER_TEMP/substrate-values.yaml" <<EOF
+          ateApi:
+            extraArgs: [--template-resync-interval=250ms]
+          EOF
+          cat > "$RUNNER_TEMP/kagent-cli.yaml" <<EOF
+          install:
+            # Docker Hub's image, through its public cache.
+            bundledPostgresImage: mirror.gcr.io/library/postgres:18-alpine
+            kagent:
+              repository: oci://${KAGENT_REGISTRY}/helm/
+              version: ${KAGENT_RELEASE}
+              valuesFiles: [kagent-values.yaml]
+            # The Substrate of the release's pin, not the CLI's default.
+            atelet:
+              repository: ${SUBSTRATE_REPO}/
+              version: ${SUBSTRATE_VERSION}
+            podCertificate:
+              repository: ${SUBSTRATE_REPO}/
+              version: ${SUBSTRATE_VERSION}
+            substrate:
+              repository: ${SUBSTRATE_REPO}/
+              version: ${SUBSTRATE_VERSION}
+              valuesFiles: [substrate-values.yaml]
+          EOF
+          "$RUNNER_TEMP/kagent" --config "$RUNNER_TEMP/kagent-cli.yaml" install --namespace kagent
           kubectl rollout status deployment/kagent-controller -n kagent --timeout=5m
       - name: Start an Agent people start Sessions on
         run: |
           kubectl apply -f - <<'EOF'
-          apiVersion: api.kagent.dev/v1alpha3
-          kind: AgentTemplate
-          metadata:
-            name: smoke
-            namespace: kagent
-          spec:
-            description: The Agent e2e/TestAuthorization starts Sessions on
-            modelConfig:
-              name: default-model-config
-            systemPrompt: Reply briefly.
-          ---
           apiVersion: api.kagent.dev/v1alpha3
           kind: Agent
           metadata:
             name: smoke
             namespace: kagent
           spec:
-            templateRef:
-              name: smoke
+            template:
+              inline:
+                description: The Agent e2e/TestAuthorization starts Sessions on
+                modelConfig:
+                  name: default-model-config
+                systemPrompt: Reply briefly.
             harnessRef:
-              name: kagent
+              name: kagent-default
           EOF
           kubectl wait agent/smoke -n kagent --for=condition=Ready --timeout=10m
       - name: Run e2e/TestAuthorization
