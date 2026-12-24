@@ -1,6 +1,6 @@
 // Package authn identifies the callers of the kagent controller from their
-// bearer token alone: people by their OpenID Connect issuer's signature,
-// machines by the API server's TokenReview. No request header other than
+// bearer token alone: end users by their OpenID Connect issuer's signature,
+// ServiceAccounts by the API server's TokenReview. No request header other than
 // Authorization is read, so a caller cannot name the identity it is reviewed
 // as.
 package authn
@@ -29,31 +29,31 @@ var ErrUnauthenticated = errors.New("unauthenticated")
 // remembered when the configuration names no other duration.
 const DefaultReviewCacheTTL = 10 * time.Second
 
-// Config is what the authenticator trusts, and how it maps a person to the
+// Config is what the authenticator trusts, and how it maps an end user to the
 // subject the API server authenticates from the same token.
 type Config struct {
-	// Issuers identify people. A token of another issuer is never a person's.
+	// Issuers identify end users. A token of another issuer is never an end user's.
 	Issuers []Issuer
-	// UsernameClaim is the claim a person's user ID is read from, as the API
+	// UsernameClaim is the claim an end user's user ID is read from, as the API
 	// server's --oidc-username-claim. A token without it is refused.
 	UsernameClaim string
-	// GroupsClaim is the claim a person's groups are read from, as the API
-	// server's --oidc-groups-claim. Empty gives people no groups.
+	// GroupsClaim is the claim an end user's groups are read from, as the API
+	// server's --oidc-groups-claim. Empty gives end users no groups.
 	GroupsClaim string
-	// UsernamePrefix is put before a person's user ID in a review, as
+	// UsernamePrefix is put before an end user's user ID in a review, as
 	// --oidc-username-prefix.
 	UsernamePrefix string
-	// GroupsPrefix is put before every group of a person in a review, as
+	// GroupsPrefix is put before every group of an end user in a review, as
 	// --oidc-groups-prefix.
 	GroupsPrefix string
 
-	// MachineAudience is the audience a ServiceAccount token must be bound to.
-	MachineAudience string
-	// MachineCallers are the ServiceAccounts admitted as machines, as the API
+	// ServiceAccountAudience is the audience a ServiceAccount token must be bound to.
+	ServiceAccountAudience string
+	// AllowedServiceAccounts are the ServiceAccounts admitted, as the API
 	// server names them (system:serviceaccount:<namespace>:<name>).
-	MachineCallers []string
+	AllowedServiceAccounts []string
 	// SessionReader is the ServiceAccount admitted to read a Session by ID and
-	// nothing else; empty admits none. It is not one of MachineCallers.
+	// nothing else; empty admits none. It is not one of AllowedServiceAccounts.
 	SessionReader string
 	// ReviewCacheTTL is how long an authenticated ServiceAccount token is
 	// remembered. Zero selects DefaultReviewCacheTTL.
@@ -69,16 +69,16 @@ type Config struct {
 
 // Authenticator is the controller's auth.AuthProvider.
 type Authenticator struct {
-	people         map[string]*issuerVerifier
-	mapping        claimMapping
-	machines       authenticator.Token
-	machineCallers []string
-	sessionReader  string
+	issuers                map[string]*issuerVerifier
+	mapping                claimMapping
+	tokenReviews           authenticator.Token
+	allowedServiceAccounts []string
+	sessionReader          string
 }
 
 var _ auth.AuthProvider = (*Authenticator)(nil)
 
-// New returns the authenticator of config. Machines are refused when reviews
+// New returns the authenticator of config. ServiceAccounts are refused when reviews
 // is nil.
 func New(config Config, reviews TokenReviewer) (*Authenticator, error) {
 	if config.UsernameClaim == "" {
@@ -96,49 +96,49 @@ func New(config Config, reviews TokenReviewer) (*Authenticator, error) {
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	machines := len(config.MachineCallers) > 0 || config.SessionReader != ""
-	if machines && reviews == nil {
-		return nil, errors.New("machine callers need a TokenReview client")
+	admitsServiceAccounts := len(config.AllowedServiceAccounts) > 0 || config.SessionReader != ""
+	if admitsServiceAccounts && reviews == nil {
+		return nil, errors.New("allowed ServiceAccounts need a TokenReview client")
 	}
-	if machines && config.MachineAudience == "" {
-		return nil, errors.New("machine callers need an audience")
+	if admitsServiceAccounts && config.ServiceAccountAudience == "" {
+		return nil, errors.New("allowed ServiceAccounts need an audience")
 	}
-	for _, caller := range append(slices.Clone(config.MachineCallers), config.SessionReader) {
+	for _, caller := range append(slices.Clone(config.AllowedServiceAccounts), config.SessionReader) {
 		if caller != "" && !strings.HasPrefix(caller, serviceAccountPrefix) {
-			return nil, fmt.Errorf("machine caller %q is not a ServiceAccount user name", caller)
+			return nil, fmt.Errorf("allowed ServiceAccount %q is not a ServiceAccount user name", caller)
 		}
 	}
-	if config.SessionReader != "" && slices.Contains(config.MachineCallers, config.SessionReader) {
-		return nil, fmt.Errorf("the session reader %q must not also be a machine caller", config.SessionReader)
+	if config.SessionReader != "" && slices.Contains(config.AllowedServiceAccounts, config.SessionReader) {
+		return nil, fmt.Errorf("the session reader %q must not also be an allowed ServiceAccount", config.SessionReader)
 	}
 	a := &Authenticator{
-		people: map[string]*issuerVerifier{},
+		issuers: map[string]*issuerVerifier{},
 		mapping: claimMapping{
 			usernameClaim: config.UsernameClaim, groupsClaim: config.GroupsClaim,
 			usernamePrefix: config.UsernamePrefix, groupsPrefix: config.GroupsPrefix,
 		},
-		machineCallers: slices.Clone(config.MachineCallers),
-		sessionReader:  config.SessionReader,
+		allowedServiceAccounts: slices.Clone(config.AllowedServiceAccounts),
+		sessionReader:          config.SessionReader,
 	}
 	for _, issuer := range config.Issuers {
 		if err := issuer.validate(); err != nil {
 			return nil, err
 		}
-		if _, duplicate := a.people[issuer.URL]; duplicate {
+		if _, duplicate := a.issuers[issuer.URL]; duplicate {
 			return nil, fmt.Errorf("issuer %q is configured twice", issuer.URL)
 		}
-		a.people[issuer.URL] = newIssuerVerifier(issuer, config.HTTPClient, config.Now)
+		a.issuers[issuer.URL] = newIssuerVerifier(issuer, config.HTTPClient, config.Now)
 	}
-	if machines {
-		a.machines = newMachineAuthenticator(reviews, config.MachineAudience, config.ReviewCacheTTL)
+	if admitsServiceAccounts {
+		a.tokenReviews = newTokenReviewAuthenticator(reviews, config.ServiceAccountAudience, config.ReviewCacheTTL)
 	}
 	return a, nil
 }
 
 // Authenticate identifies the caller from its bearer token. The token's
 // unverified iss and sub only choose how it is verified: a token of a
-// configured issuer is a person's, one whose sub names a ServiceAccount is a
-// machine's, and every other token is refused.
+// configured issuer is an end user's, one whose sub names a ServiceAccount is a
+// ServiceAccount's, and every other token is refused.
 func (a *Authenticator) Authenticate(ctx context.Context, headers http.Header, _ url.Values) (auth.Session, error) {
 	session, err := a.authenticate(ctx, headers)
 	if err != nil {
@@ -158,21 +158,21 @@ func (a *Authenticator) authenticate(ctx context.Context, headers http.Header) (
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
 	issuer, _ := unverified["iss"].(string)
-	if verifier, ok := a.people[issuer]; ok {
-		return a.person(ctx, verifier, token)
+	if verifier, ok := a.issuers[issuer]; ok {
+		return a.endUser(ctx, verifier, token)
 	}
 	if subject, _ := unverified["sub"].(string); strings.HasPrefix(subject, serviceAccountPrefix) {
 		// The unverified sub only spares a TokenReview for a ServiceAccount
 		// that is never admitted; the review's answer decides.
 		if !a.admitted(subject) {
-			return nil, fmt.Errorf("%w: %s is not an admitted machine caller", ErrUnauthenticated, subject)
+			return nil, fmt.Errorf("%w: %s is not an allowed ServiceAccount", ErrUnauthenticated, subject)
 		}
-		return a.machine(ctx, token, expiry(unverified))
+		return a.serviceAccount(ctx, token, expiry(unverified))
 	}
 	return nil, fmt.Errorf("%w: the token's issuer %q is not trusted", ErrUnauthenticated, issuer)
 }
 
-func (a *Authenticator) person(ctx context.Context, issuer *issuerVerifier, token string) (auth.Session, error) {
+func (a *Authenticator) endUser(ctx context.Context, issuer *issuerVerifier, token string) (auth.Session, error) {
 	claims, err := issuer.verify(ctx, token)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
@@ -204,14 +204,14 @@ func (a *Authenticator) person(ctx context.Context, issuer *issuerVerifier, toke
 	return session, nil
 }
 
-// machine reviews a ServiceAccount token. A token past its own exp is refused
-// before the review cache is read, so an answer is never used after the
+// serviceAccount reviews a ServiceAccount token. A token past its own exp is
+// refused before the review cache is read, so an answer is never used after the
 // token it is remembered for expired.
-func (a *Authenticator) machine(ctx context.Context, token string, expiry time.Time) (auth.Session, error) {
+func (a *Authenticator) serviceAccount(ctx context.Context, token string, expiry time.Time) (auth.Session, error) {
 	if !expiry.IsZero() && !time.Now().Before(expiry) {
 		return nil, fmt.Errorf("%w: the ServiceAccount token expired at %s", ErrUnauthenticated, expiry.UTC().Format(time.RFC3339))
 	}
-	response, ok, err := a.machines.AuthenticateToken(ctx, token)
+	response, ok, err := a.tokenReviews.AuthenticateToken(ctx, token)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
@@ -222,15 +222,15 @@ func (a *Authenticator) machine(ctx context.Context, token string, expiry time.T
 	if a.sessionReader != "" && name == a.sessionReader {
 		return auth.SessionReaderSession{P: ReaderPrincipal(name, groups)}, nil
 	}
-	if !slices.Contains(a.machineCallers, name) {
-		return nil, fmt.Errorf("%w: %s is not an admitted machine caller", ErrUnauthenticated, name)
+	if !slices.Contains(a.allowedServiceAccounts, name) {
+		return nil, fmt.Errorf("%w: %s is not an allowed ServiceAccount", ErrUnauthenticated, name)
 	}
 	return &Session{principal: auth.Principal{ID: name}, reviewedUser: name, reviewedGroups: sortedGroups(groups)}, nil
 }
 
-// admitted reports whether user is a machine caller or the session reader.
+// admitted reports whether user is an allowed ServiceAccount or the session reader.
 func (a *Authenticator) admitted(user string) bool {
-	return slices.Contains(a.machineCallers, user) || (a.sessionReader != "" && user == a.sessionReader)
+	return slices.Contains(a.allowedServiceAccounts, user) || (a.sessionReader != "" && user == a.sessionReader)
 }
 
 // UpstreamAuth forwards the caller's user ID to a runtime (X-User-Id), never

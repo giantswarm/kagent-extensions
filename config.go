@@ -70,8 +70,8 @@ func defaultExtensions(settings *configv1.ExtensionsConfig) {
 	if settings.OidcGroupsClaim == nil {
 		settings.OidcGroupsClaim = new("groups")
 	}
-	if settings.MachineAudience == nil {
-		settings.MachineAudience = new("kagent")
+	if settings.ServiceAccountAudience == nil {
+		settings.ServiceAccountAudience = new("kagent")
 	}
 	if settings.AuthorizationMode == nil {
 		settings.AuthorizationMode = new(authorizationModeKubernetes)
@@ -88,19 +88,19 @@ func (o options) authenticatorConfig() (authn.Config, error) {
 	settings := authn.Config{
 		UsernameClaim: o.GetOidcUsernameClaim(), GroupsClaim: o.GetOidcGroupsClaim(),
 		UsernamePrefix: o.GetOidcUsernamePrefix(), GroupsPrefix: o.GetOidcGroupsPrefix(),
-		MachineAudience: o.GetMachineAudience(), ReviewCacheTTL: o.GetTokenReviewCacheTtl().AsDuration(),
+		ServiceAccountAudience: o.GetServiceAccountAudience(), ReviewCacheTTL: o.GetTokenReviewCacheTtl().AsDuration(),
 	}
 	for _, issuer := range o.GetOidcIssuers() {
 		settings.Issuers = append(settings.Issuers, authn.Issuer{
 			URL: issuer.GetIssuer(), Audiences: issuer.GetAudiences(), JWKSURL: issuer.GetJwksUrl(),
 		})
 	}
-	for _, caller := range o.GetMachineCallers() {
+	for _, caller := range o.GetAllowedServiceAccounts() {
 		user, err := authn.ServiceAccountUser(caller)
 		if err != nil {
-			return authn.Config{}, fmt.Errorf("machine_callers %q: %w", caller, err)
+			return authn.Config{}, fmt.Errorf("allowed_service_accounts %q: %w", caller, err)
 		}
-		settings.MachineCallers = append(settings.MachineCallers, user)
+		settings.AllowedServiceAccounts = append(settings.AllowedServiceAccounts, user)
 	}
 	if reader := o.GetSessionReader(); reader != "" {
 		user, err := authn.ServiceAccountUser(reader)

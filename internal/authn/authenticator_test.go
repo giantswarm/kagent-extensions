@@ -23,20 +23,20 @@ import (
 )
 
 const (
-	uiAudience      = "oauth2-proxy"
-	portalAudience  = "backstage"
-	machineAudience = "kagent"
-	workspaceUser   = "system:serviceaccount:agent-platform:workspace-manager"
-	readerUser      = "system:serviceaccount:agent-platform:klaus-gateway"
-	audClaim        = "aud"
-	orgGroup        = "org-acme"
-	issClaim        = "iss"
-	subClaim        = "sub"
-	emailClaim      = "email"
-	aliceEmail      = "alice@example.com"
-	expClaim        = "exp"
-	adminsGroup     = "admins"
-	noBearerReason  = "no bearer token"
+	uiAudience             = "oauth2-proxy"
+	portalAudience         = "backstage"
+	serviceAccountAudience = "kagent"
+	workspaceUser          = "system:serviceaccount:agent-platform:workspace-manager"
+	readerUser             = "system:serviceaccount:agent-platform:klaus-gateway"
+	audClaim               = "aud"
+	orgGroup               = "org-acme"
+	issClaim               = "iss"
+	subClaim               = "sub"
+	emailClaim             = "email"
+	aliceEmail             = "alice@example.com"
+	expClaim               = "exp"
+	adminsGroup            = "admins"
+	noBearerReason         = "no bearer token"
 )
 
 // testIssuer is an OpenID Connect issuer served over HTTP: discovery and keys.
@@ -92,8 +92,8 @@ func writeJSON(t *testing.T, w http.ResponseWriter, value any) {
 	require.NoError(t, json.NewEncoder(w).Encode(value))
 }
 
-// personClaims are a valid token's claims for the issuer.
-func (i *testIssuer) personClaims() jwt.MapClaims {
+// endUserClaims are a valid token's claims for the issuer.
+func (i *testIssuer) endUserClaims() jwt.MapClaims {
 	return jwt.MapClaims{
 		issClaim: i.server.URL, subClaim: "CgVhbGljZRIEbG9jYWw", audClaim: uiAudience,
 		expClaim: time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
@@ -173,7 +173,7 @@ func authenticatedAs(user string, audiences ...string) authenticationv1.TokenRev
 // ServiceAccount token; only the TokenReview decides whether it is one.
 func serviceAccountToken(t *testing.T, user string, expiry time.Time) string {
 	t.Helper()
-	return unsignedToken(t, jwt.MapClaims{issClaim: "https://kubernetes.default.svc", subClaim: user, audClaim: []string{machineAudience}, expClaim: expiry.Unix()})
+	return unsignedToken(t, jwt.MapClaims{issClaim: "https://kubernetes.default.svc", subClaim: user, audClaim: []string{serviceAccountAudience}, expClaim: expiry.Unix()})
 }
 
 type clock struct {
@@ -198,7 +198,7 @@ func newAuthenticator(t *testing.T, issuer *testIssuer, reviews TokenReviewer, c
 	config := Config{
 		Issuers:       []Issuer{{URL: issuer.server.URL, Audiences: []string{uiAudience, portalAudience}}},
 		UsernameClaim: emailClaim, GroupsClaim: "groups",
-		MachineAudience: machineAudience, MachineCallers: []string{workspaceUser}, SessionReader: readerUser,
+		ServiceAccountAudience: serviceAccountAudience, AllowedServiceAccounts: []string{workspaceUser}, SessionReader: readerUser,
 	}
 	if change != nil {
 		change(&config)
@@ -211,13 +211,13 @@ func newAuthenticator(t *testing.T, issuer *testIssuer, reviews TokenReviewer, c
 // uncontactedIssuer is an issuer no test serves.
 const uncontactedIssuer = "https://dex.example.com"
 
-// machineAuthenticator admits the machine callers and the session reader, and
+// serviceAccountAuthenticator admits the allowed ServiceAccounts and the session reader, and
 // trusts an issuer it never contacts, so that it runs in a synctest bubble.
-func machineAuthenticator(t *testing.T, reviews TokenReviewer) *Authenticator {
+func serviceAccountAuthenticator(t *testing.T, reviews TokenReviewer) *Authenticator {
 	t.Helper()
 	authenticator, err := New(Config{
 		Issuers:       []Issuer{{URL: uncontactedIssuer, Audiences: []string{uiAudience}}},
-		UsernameClaim: emailClaim, MachineAudience: machineAudience, MachineCallers: []string{workspaceUser}, SessionReader: readerUser,
+		UsernameClaim: emailClaim, ServiceAccountAudience: serviceAccountAudience, AllowedServiceAccounts: []string{workspaceUser}, SessionReader: readerUser,
 	}, reviews)
 	require.NoError(t, err)
 	return authenticator
@@ -227,7 +227,7 @@ func TestAuthenticatePerson(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, nil)
 
-	headers := bearer(issuer.sign(t, issuer.personClaims()))
+	headers := bearer(issuer.sign(t, issuer.endUserClaims()))
 	// Identity headers an edge or a caller may set are never read.
 	headers.Set("X-User-Id", "mallory@example.com")
 	headers.Set("X-User-Groups", "system:masters")
@@ -235,26 +235,26 @@ func TestAuthenticatePerson(t *testing.T) {
 	session, err := authenticator.Authenticate(t.Context(), headers, map[string][]string{"user_id": {"mallory@example.com"}})
 	require.NoError(t, err)
 
-	person, ok := session.(*Session)
-	require.True(t, ok, "a person's token yields a Session, got %T", session)
-	require.Equal(t, aliceEmail, person.Principal().ID, "records stay keyed on the raw user ID, as a 1.x controller stored them")
-	require.Equal(t, aliceEmail, person.Principal().ReportingUsername)
-	require.Nil(t, person.Principal().RuntimeBinding)
-	require.Equal(t, aliceEmail, person.Principal().Claims[emailClaim])
-	user, groups, err := person.ReviewedAs()
+	endUser, ok := session.(*Session)
+	require.True(t, ok, "an end user's token yields a Session, got %T", session)
+	require.Equal(t, aliceEmail, endUser.Principal().ID, "records stay keyed on the raw user ID, as a 1.x controller stored them")
+	require.Equal(t, aliceEmail, endUser.Principal().ReportingUsername)
+	require.Nil(t, endUser.Principal().RuntimeBinding)
+	require.Equal(t, aliceEmail, endUser.Principal().Claims[emailClaim])
+	user, groups, err := endUser.ReviewedAs()
 	require.NoError(t, err)
 	require.Equal(t, aliceEmail, user)
 	require.Equal(t, []string{adminsGroup, orgGroup, authenticatedGroup}, groups)
 }
 
-// A person is reviewed as the API server's OIDC authenticator maps the same
+// An end user is reviewed as the API server's OIDC authenticator maps the same
 // token: the prefixes before the user ID and every group, and
 // system:authenticated.
 func TestAuthenticatePersonReviewedUnderThePrefixes(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, func(c *Config) { c.UsernamePrefix, c.GroupsPrefix = "oidc:", "oidc:" })
 
-	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, issuer.personClaims())), nil)
+	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, issuer.endUserClaims())), nil)
 	require.NoError(t, err)
 	require.Equal(t, aliceEmail, session.Principal().ID, "the principal keeps the unprefixed user ID")
 	user, groups, err := session.(*Session).ReviewedAs()
@@ -263,7 +263,7 @@ func TestAuthenticatePersonReviewedUnderThePrefixes(t *testing.T) {
 	require.Equal(t, []string{"oidc:admins", "oidc:org-acme", authenticatedGroup}, groups)
 }
 
-// A person whose user or group lands in the reserved system: space maps to no
+// An end user whose user or group lands in the reserved system: space maps to no
 // subject: it could otherwise be reviewed as a ServiceAccount or as a cluster
 // administrator.
 func TestAuthenticateMapsReservedNamesToNoSubject(t *testing.T) {
@@ -279,7 +279,7 @@ func TestAuthenticateMapsReservedNamesToNoSubject(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, func(c *Config) { c.UsernamePrefix = test.prefix })
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			test.change(claims)
 			session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
 			require.NoError(t, err)
@@ -293,8 +293,8 @@ func TestAuthenticateMapsReservedNamesToNoSubject(t *testing.T) {
 
 func TestAuthenticatePersonAcceptsEveryAudienceOfItsIssuer(t *testing.T) {
 	issuer := newTestIssuer(t)
-	authenticator := newAuthenticator(t, issuer, nil, func(c *Config) { c.MachineCallers, c.SessionReader = nil, "" })
-	claims := issuer.personClaims()
+	authenticator := newAuthenticator(t, issuer, nil, func(c *Config) { c.AllowedServiceAccounts, c.SessionReader = nil, "" })
+	claims := issuer.endUserClaims()
 	claims[audClaim] = []any{"some-other-client", portalAudience}
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
@@ -310,7 +310,7 @@ func TestNewRefusesAnIssuerWithoutAudiences(t *testing.T) {
 func TestAuthenticateSchemeIsCaseInsensitive(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, nil)
-	token := issuer.sign(t, issuer.personClaims())
+	token := issuer.sign(t, issuer.endUserClaims())
 	for _, scheme := range []string{"bearer", "BEARER"} {
 		session, err := authenticator.Authenticate(t.Context(), withAuthorization(scheme+" "+token), nil)
 		require.NoError(t, err, scheme)
@@ -322,14 +322,14 @@ func TestAuthenticatePersonWithoutGroupsClaim(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, func(c *Config) { c.GroupsClaim = "" })
 
-	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, issuer.personClaims())), nil)
+	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, issuer.endUserClaims())), nil)
 	require.NoError(t, err)
 	_, groups, err := session.(*Session).ReviewedAs()
 	require.NoError(t, err)
 	require.Equal(t, []string{authenticatedGroup}, groups)
 }
 
-func TestAuthenticateRefusesPeople(t *testing.T) {
+func TestAuthenticateRefusesEndUsers(t *testing.T) {
 	issuer := newTestIssuer(t)
 	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -341,7 +341,7 @@ func TestAuthenticateRefusesPeople(t *testing.T) {
 		"not a JWT":               func(*testing.T) http.Header { return bearer("opaque-token") },
 		"undecodable payload":     func(*testing.T) http.Header { return bearer("a.%%%.c") },
 		"untrusted issuer": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			claims[issClaim] = "https://evil.example.com"
 			return bearer(issuer.sign(t, claims))
 		},
@@ -349,41 +349,41 @@ func TestAuthenticateRefusesPeople(t *testing.T) {
 			return bearer(issuer.sign(t, jwt.MapClaims{issClaim: "https://ate-idp.substrate.svc", subClaim: "actor/kagent/session-1", audClaim: "kagent", expClaim: time.Now().Add(time.Hour).Unix()}))
 		},
 		"audience of no client": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			claims[audClaim] = "muster"
 			return bearer(issuer.sign(t, claims))
 		},
 		"signed by another key": func(t *testing.T) http.Header {
-			return bearer(signWith(t, otherKey, issuer.kid, issuer.personClaims()))
+			return bearer(signWith(t, otherKey, issuer.kid, issuer.endUserClaims()))
 		},
-		"unsigned": func(t *testing.T) http.Header { return bearer(unsignedToken(t, issuer.personClaims())) },
+		"unsigned": func(t *testing.T) http.Header { return bearer(unsignedToken(t, issuer.endUserClaims())) },
 		"expired": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			claims[expClaim] = time.Now().Add(-time.Hour).Unix()
 			return bearer(issuer.sign(t, claims))
 		},
 		"no username claim": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			delete(claims, emailClaim)
 			return bearer(issuer.sign(t, claims))
 		},
 		"email not verified": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			claims["email_verified"] = false
 			return bearer(issuer.sign(t, claims))
 		},
 		"email_verified missing": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			delete(claims, "email_verified")
 			return bearer(issuer.sign(t, claims))
 		},
 		"groups claim neither string nor list": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			claims["groups"] = map[string]any{adminsGroup: true}
 			return bearer(issuer.sign(t, claims))
 		},
 		"groups claim with a non-string group": func(t *testing.T) http.Header {
-			claims := issuer.personClaims()
+			claims := issuer.endUserClaims()
 			claims["groups"] = []any{adminsGroup, 7}
 			return bearer(issuer.sign(t, claims))
 		},
@@ -421,7 +421,7 @@ func TestAuthenticateRefusesPeople(t *testing.T) {
 func TestAuthenticateReadsAGroupsClaimString(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, nil)
-	claims := issuer.personClaims()
+	claims := issuer.endUserClaims()
 	claims["groups"] = adminsGroup
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
@@ -436,7 +436,7 @@ func TestAuthenticatePersonWhileTheIssuerIsDown(t *testing.T) {
 	issuer.setDiscovery(false)
 	now := &clock{now: time.Now()}
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, func(c *Config) { c.Now = now.Now })
-	token := issuer.sign(t, issuer.personClaims())
+	token := issuer.sign(t, issuer.endUserClaims())
 
 	_, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
 	require.ErrorIs(t, err, ErrUnauthenticated)
@@ -460,7 +460,7 @@ func TestAuthenticatePersonWithAnInClusterKeySet(t *testing.T) {
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, func(c *Config) {
 		c.Issuers = []Issuer{{URL: publicURL, Audiences: []string{uiAudience}, JWKSURL: issuer.server.URL + "/keys"}}
 	})
-	claims := issuer.personClaims()
+	claims := issuer.endUserClaims()
 	claims[issClaim] = publicURL
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(issuer.sign(t, claims)), nil)
@@ -468,23 +468,23 @@ func TestAuthenticatePersonWithAnInClusterKeySet(t *testing.T) {
 	require.Equal(t, aliceEmail, session.Principal().ID)
 }
 
-func TestAuthenticateMachine(t *testing.T) {
+func TestAuthenticateServiceAccount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		token := serviceAccountToken(t, workspaceUser, time.Now().Add(time.Hour))
-		reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(workspaceUser, machineAudience)}}
-		authenticator := machineAuthenticator(t, reviews)
+		reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(workspaceUser, serviceAccountAudience)}}
+		authenticator := serviceAccountAuthenticator(t, reviews)
 
 		headers := bearer(token)
 		headers.Set("X-User-Id", aliceEmail)
 		session, err := authenticator.Authenticate(t.Context(), headers, nil)
 		require.NoError(t, err)
-		machine, ok := session.(*Session)
+		serviceAccount, ok := session.(*Session)
 		require.True(t, ok, "an admitted ServiceAccount yields a Session, got %T", session)
-		require.Equal(t, workspaceUser, machine.Principal().ID)
-		require.Empty(t, machine.Principal().ReportingUsername, "a machine is not a person to report")
-		require.Equal(t, []string{machineAudience}, reviews.last.Spec.Audiences)
+		require.Equal(t, workspaceUser, serviceAccount.Principal().ID)
+		require.Empty(t, serviceAccount.Principal().ReportingUsername, "a ServiceAccount is not an end user to report")
+		require.Equal(t, []string{serviceAccountAudience}, reviews.last.Spec.Audiences)
 		// Reviewed under the names the API server gave it, with no prefix.
-		user, groups, err := machine.ReviewedAs()
+		user, groups, err := serviceAccount.ReviewedAs()
 		require.NoError(t, err)
 		require.Equal(t, workspaceUser, user)
 		require.Equal(t, []string{authenticatedGroup, "system:serviceaccounts", "system:serviceaccounts:agent-platform"}, groups)
@@ -500,11 +500,11 @@ func TestAuthenticateMachine(t *testing.T) {
 	})
 }
 
-func TestAuthenticateMachineRemembersNoLongerThanTheTokenLives(t *testing.T) {
+func TestAuthenticateServiceAccountRemembersNoLongerThanTheTokenLives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		token := serviceAccountToken(t, workspaceUser, time.Now().Add(2*time.Second))
-		reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(workspaceUser, machineAudience)}}
-		authenticator := machineAuthenticator(t, reviews)
+		reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(workspaceUser, serviceAccountAudience)}}
+		authenticator := serviceAccountAuthenticator(t, reviews)
 
 		_, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
 		require.NoError(t, err)
@@ -517,12 +517,12 @@ func TestAuthenticateMachineRemembersNoLongerThanTheTokenLives(t *testing.T) {
 }
 
 // Concurrent calls with one new token send one TokenReview.
-func TestAuthenticateMachineSendsOneReviewForConcurrentCalls(t *testing.T) {
+func TestAuthenticateServiceAccountSendsOneReviewForConcurrentCalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		token := serviceAccountToken(t, workspaceUser, time.Now().Add(time.Hour))
 		release := make(chan struct{})
-		reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(workspaceUser, machineAudience)}, wait: release}
-		authenticator := machineAuthenticator(t, reviews)
+		reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(workspaceUser, serviceAccountAudience)}, wait: release}
+		authenticator := serviceAccountAuthenticator(t, reviews)
 
 		var group sync.WaitGroup
 		for range 5 {
@@ -538,7 +538,7 @@ func TestAuthenticateMachineSendsOneReviewForConcurrentCalls(t *testing.T) {
 	})
 }
 
-func TestAuthenticateRefusesMachines(t *testing.T) {
+func TestAuthenticateRefusesServiceAccounts(t *testing.T) {
 	issuer := newTestIssuer(t)
 	const otherUser = "system:serviceaccount:org-acme:default"
 	tests := map[string]struct {
@@ -550,9 +550,9 @@ func TestAuthenticateRefusesMachines(t *testing.T) {
 		"not authenticated":       {user: workspaceUser, answer: authenticationv1.TokenReviewStatus{Error: "invalid bearer token"}, reason: "did not authenticate the ServiceAccount token: invalid bearer token"},
 		"another audience":        {user: workspaceUser, answer: authenticatedAs(workspaceUser, "https://kubernetes.default.svc"), reason: `for the audience "kagent"`},
 		"no audience in answer":   {user: workspaceUser, answer: authenticatedAs(workspaceUser), reason: `for the audience "kagent"`},
-		"not a ServiceAccount":    {user: workspaceUser, answer: authenticatedAs(aliceEmail, machineAudience), reason: "not a ServiceAccount"},
-		"not on the allowlist":    {user: otherUser, answer: authenticatedAs(otherUser, machineAudience), reason: "is not an admitted machine caller"},
-		"another admitted name":   {user: workspaceUser, answer: authenticatedAs(otherUser, machineAudience), reason: "is not an admitted machine caller"},
+		"not a ServiceAccount":    {user: workspaceUser, answer: authenticatedAs(aliceEmail, serviceAccountAudience), reason: "not a ServiceAccount"},
+		"not on the allowlist":    {user: otherUser, answer: authenticatedAs(otherUser, serviceAccountAudience), reason: "is not an allowed ServiceAccount"},
+		"another admitted name":   {user: workspaceUser, answer: authenticatedAs(otherUser, serviceAccountAudience), reason: "is not an allowed ServiceAccount"},
 		"TokenReview unavailable": {user: workspaceUser, err: errors.New("connection refused"), reason: "connection refused"},
 	}
 	for name, test := range tests {
@@ -586,14 +586,14 @@ func TestAuthenticateRemembersNoRefusal(t *testing.T) {
 
 	_, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
 	require.ErrorIs(t, err, ErrUnauthenticated)
-	reviews.answers[token] = authenticatedAs(workspaceUser, machineAudience)
+	reviews.answers[token] = authenticatedAs(workspaceUser, serviceAccountAudience)
 	_, err = authenticator.Authenticate(t.Context(), bearer(token), nil)
 	require.NoError(t, err)
 }
 
-func TestAuthenticateRefusesMachinesWhenNoneIsAdmitted(t *testing.T) {
+func TestAuthenticateRefusesServiceAccountsWhenNoneIsAdmitted(t *testing.T) {
 	issuer := newTestIssuer(t)
-	authenticator := newAuthenticator(t, issuer, nil, func(c *Config) { c.MachineCallers, c.SessionReader = nil, "" })
+	authenticator := newAuthenticator(t, issuer, nil, func(c *Config) { c.AllowedServiceAccounts, c.SessionReader = nil, "" })
 
 	_, err := authenticator.Authenticate(t.Context(), bearer(serviceAccountToken(t, workspaceUser, time.Now().Add(time.Hour))), nil)
 	require.ErrorIs(t, err, ErrUnauthenticated)
@@ -602,7 +602,7 @@ func TestAuthenticateRefusesMachinesWhenNoneIsAdmitted(t *testing.T) {
 func TestAuthenticateSessionReader(t *testing.T) {
 	issuer := newTestIssuer(t)
 	token := serviceAccountToken(t, readerUser, time.Now().Add(time.Hour))
-	reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(readerUser, machineAudience)}}
+	reviews := &fakeTokenReviews{answers: map[string]authenticationv1.TokenReviewStatus{token: authenticatedAs(readerUser, serviceAccountAudience)}}
 	authenticator := newAuthenticator(t, issuer, reviews, nil)
 
 	session, err := authenticator.Authenticate(t.Context(), bearer(token), nil)
@@ -618,15 +618,15 @@ func TestAuthenticateSessionReader(t *testing.T) {
 func TestUpstreamAuth(t *testing.T) {
 	issuer := newTestIssuer(t)
 	authenticator := newAuthenticator(t, issuer, &fakeTokenReviews{}, nil)
-	person := &Session{principal: auth.Principal{ID: aliceEmail}}
-	machine := &Session{principal: auth.Principal{ID: workspaceUser}}
+	endUser := &Session{principal: auth.Principal{ID: aliceEmail}}
+	serviceAccount := &Session{principal: auth.Principal{ID: workspaceUser}}
 
 	for _, test := range []struct {
 		session auth.Session
 		userID  string
 	}{
-		{session: person, userID: aliceEmail},
-		{session: machine, userID: workspaceUser},
+		{session: endUser, userID: aliceEmail},
+		{session: serviceAccount, userID: workspaceUser},
 		{session: auth.SessionReaderSession{P: ReaderPrincipal(readerUser, nil)}, userID: readerUser},
 		{session: auth.ControlPlaneSession{}},
 	} {
@@ -646,26 +646,26 @@ func TestNewRefusesConfigurations(t *testing.T) {
 	valid := func() Config {
 		return Config{
 			Issuers:       []Issuer{{URL: "https://dex.example.com", Audiences: []string{uiAudience}}},
-			UsernameClaim: emailClaim, MachineAudience: machineAudience, MachineCallers: []string{workspaceUser}, SessionReader: readerUser,
+			UsernameClaim: emailClaim, ServiceAccountAudience: serviceAccountAudience, AllowedServiceAccounts: []string{workspaceUser}, SessionReader: readerUser,
 		}
 	}
 	tests := map[string]struct {
 		change  func(*Config)
 		reviews TokenReviewer
 	}{
-		"username claim empty":         {change: func(c *Config) { c.UsernameClaim = "" }},
-		"negative review cache TTL":    {change: func(c *Config) { c.ReviewCacheTTL = -time.Second }},
-		"issuer without URL":           {change: func(c *Config) { c.Issuers[0].URL = "" }},
-		"issuer with empty audience":   {change: func(c *Config) { c.Issuers[0].Audiences = []string{""} }},
-		"issuer twice":                 {change: func(c *Config) { c.Issuers = append(c.Issuers, c.Issuers[0]) }},
-		"machines without TokenReview": {change: func(*Config) {}, reviews: nil},
-		"machines without audience":    {change: func(c *Config) { c.MachineAudience = "" }},
-		"machine caller not a ServiceAccount": {change: func(c *Config) {
-			c.MachineCallers = []string{aliceEmail}
+		"username claim empty":                {change: func(c *Config) { c.UsernameClaim = "" }},
+		"negative review cache TTL":           {change: func(c *Config) { c.ReviewCacheTTL = -time.Second }},
+		"issuer without URL":                  {change: func(c *Config) { c.Issuers[0].URL = "" }},
+		"issuer with empty audience":          {change: func(c *Config) { c.Issuers[0].Audiences = []string{""} }},
+		"issuer twice":                        {change: func(c *Config) { c.Issuers = append(c.Issuers, c.Issuers[0]) }},
+		"ServiceAccounts without TokenReview": {change: func(*Config) {}, reviews: nil},
+		"ServiceAccounts without audience":    {change: func(c *Config) { c.ServiceAccountAudience = "" }},
+		"allowed name not a ServiceAccount": {change: func(c *Config) {
+			c.AllowedServiceAccounts = []string{aliceEmail}
 		}},
 		"session reader not a ServiceAccount": {change: func(c *Config) { c.SessionReader = "agent-platform/klaus-gateway" }},
-		"session reader also a machine caller": {change: func(c *Config) {
-			c.MachineCallers = append(c.MachineCallers, readerUser)
+		"session reader also an allowed ServiceAccount": {change: func(c *Config) {
+			c.AllowedServiceAccounts = append(c.AllowedServiceAccounts, readerUser)
 		}},
 	}
 	for name, test := range tests {
@@ -673,7 +673,7 @@ func TestNewRefusesConfigurations(t *testing.T) {
 			config := valid()
 			test.change(&config)
 			reviews := test.reviews
-			if name != "machines without TokenReview" {
+			if name != "ServiceAccounts without TokenReview" {
 				reviews = &fakeTokenReviews{}
 			}
 			_, err := New(config, reviews)

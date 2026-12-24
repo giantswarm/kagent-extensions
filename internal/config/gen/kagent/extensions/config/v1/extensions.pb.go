@@ -31,8 +31,8 @@ type ExtensionsConfig struct {
 	OidcGroupsClaim          *string                `protobuf:"bytes,3,opt,name=oidc_groups_claim,json=oidcGroupsClaim,proto3,oneof" json:"oidc_groups_claim,omitempty"`
 	OidcUsernamePrefix       string                 `protobuf:"bytes,4,opt,name=oidc_username_prefix,json=oidcUsernamePrefix,proto3" json:"oidc_username_prefix,omitempty"`
 	OidcGroupsPrefix         string                 `protobuf:"bytes,5,opt,name=oidc_groups_prefix,json=oidcGroupsPrefix,proto3" json:"oidc_groups_prefix,omitempty"`
-	MachineAudience          *string                `protobuf:"bytes,6,opt,name=machine_audience,json=machineAudience,proto3,oneof" json:"machine_audience,omitempty"`
-	MachineCallers           []string               `protobuf:"bytes,7,rep,name=machine_callers,json=machineCallers,proto3" json:"machine_callers,omitempty"`
+	ServiceAccountAudience   *string                `protobuf:"bytes,6,opt,name=service_account_audience,json=serviceAccountAudience,proto3,oneof" json:"service_account_audience,omitempty"`
+	AllowedServiceAccounts   []string               `protobuf:"bytes,7,rep,name=allowed_service_accounts,json=allowedServiceAccounts,proto3" json:"allowed_service_accounts,omitempty"`
 	SessionReader            string                 `protobuf:"bytes,8,opt,name=session_reader,json=sessionReader,proto3" json:"session_reader,omitempty"`
 	TokenReviewCacheTtl      *durationpb.Duration   `protobuf:"bytes,9,opt,name=token_review_cache_ttl,json=tokenReviewCacheTtl,proto3" json:"token_review_cache_ttl,omitempty"`
 	AuthorizationMode        *string                `protobuf:"bytes,10,opt,name=authorization_mode,json=authorizationMode,proto3,oneof" json:"authorization_mode,omitempty"`
@@ -110,16 +110,16 @@ func (x *ExtensionsConfig) GetOidcGroupsPrefix() string {
 	return ""
 }
 
-func (x *ExtensionsConfig) GetMachineAudience() string {
-	if x != nil && x.MachineAudience != nil {
-		return *x.MachineAudience
+func (x *ExtensionsConfig) GetServiceAccountAudience() string {
+	if x != nil && x.ServiceAccountAudience != nil {
+		return *x.ServiceAccountAudience
 	}
 	return ""
 }
 
-func (x *ExtensionsConfig) GetMachineCallers() []string {
+func (x *ExtensionsConfig) GetAllowedServiceAccounts() []string {
 	if x != nil {
-		return x.MachineCallers
+		return x.AllowedServiceAccounts
 	}
 	return nil
 }
@@ -247,16 +247,16 @@ var File_kagent_extensions_config_v1_extensions_proto protoreflect.FileDescripto
 
 const file_kagent_extensions_config_v1_extensions_proto_rawDesc = "" +
 	"\n" +
-	",kagent/extensions/config/v1/extensions.proto\x12\x1bkagent.extensions.config.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xdb\x11\n" +
+	",kagent/extensions/config/v1/extensions.proto\x12\x1bkagent.extensions.config.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xbf\x12\n" +
 	"\x10ExtensionsConfig\x12T\n" +
 	"\foidc_issuers\x18\x01 \x03(\v2'.kagent.extensions.config.v1.OIDCIssuerB\b\xbaH\x05\x92\x01\x02\b\x01R\voidcIssuers\x12<\n" +
 	"\x13oidc_username_claim\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\x11oidcUsernameClaim\x88\x01\x01\x12/\n" +
 	"\x11oidc_groups_claim\x18\x03 \x01(\tH\x01R\x0foidcGroupsClaim\x88\x01\x01\x120\n" +
 	"\x14oidc_username_prefix\x18\x04 \x01(\tR\x12oidcUsernamePrefix\x12,\n" +
-	"\x12oidc_groups_prefix\x18\x05 \x01(\tR\x10oidcGroupsPrefix\x12.\n" +
-	"\x10machine_audience\x18\x06 \x01(\tH\x02R\x0fmachineAudience\x88\x01\x01\x12\xc3\x02\n" +
-	"\x0fmachine_callers\x18\a \x03(\tB\x99\x02\xbaH\x95\x02\x92\x01\x91\x02\"\x8e\x02\xba\x01\x8a\x02\n" +
-	"\x1fmachine_callers.service_account\x12/expected a ServiceAccount as <namespace>/<name>\x1a\xb5\x01this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253R\x0emachineCallers\x12\xc9\x02\n" +
+	"\x12oidc_groups_prefix\x18\x05 \x01(\tR\x10oidcGroupsPrefix\x12=\n" +
+	"\x18service_account_audience\x18\x06 \x01(\tH\x02R\x16serviceAccountAudience\x88\x01\x01\x12\xdd\x02\n" +
+	"\x18allowed_service_accounts\x18\a \x03(\tB\xa2\x02\xbaH\x9e\x02\x92\x01\x9a\x02\"\x97\x02\xba\x01\x93\x02\n" +
+	"(allowed_service_accounts.service_account\x12/expected a ServiceAccount as <namespace>/<name>\x1a\xb5\x01this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253R\x16allowedServiceAccounts\x12\xc9\x02\n" +
 	"\x0esession_reader\x18\b \x01(\tB\xa1\x02\xbaH\x9d\x02\xba\x01\x99\x02\n" +
 	"\x1esession_reader.service_account\x12/expected a ServiceAccount as <namespace>/<name>\x1a\xc5\x01this == '' || (this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253)R\rsessionReader\x12f\n" +
 	"\x16token_review_cache_ttl\x18\t \x01(\v2\x19.google.protobuf.DurationB\x16\xbaH\x13\xaa\x01\x10\"\f\b\x84\xfa\x85\xae\"\x10\x84\xad˗\x032\x00R\x13tokenReviewCacheTtl\x12K\n" +
@@ -267,14 +267,14 @@ const file_kagent_extensions_config_v1_extensions_proto_rawDesc = "" +
 	"\x12include_namespaces\x18\f \x03(\tB-\xbaH*\x92\x01'\"%r#\x18?2\x1f^[a-z0-9]([a-z0-9-]*[a-z0-9])?$R\x11includeNamespaces\x12o\n" +
 	"\x1aauthorization_decision_ttl\x18\r \x01(\v2\x19.google.protobuf.DurationB\x16\xbaH\x13\xaa\x01\x10\"\f\b\x84\xfa\x85\xae\"\x10\x84\xad˗\x032\x00R\x18authorizationDecisionTtl\x12#\n" +
 	"\rchart_release\x18\x0e \x01(\tR\fchartRelease\x12,\n" +
-	"\x12allow_version_skew\x18\x0f \x01(\bR\x10allowVersionSkew:\xd6\x04\xbaH\xd2\x04\x1ao\n" +
-	"\x1aoidc_issuers.unique_issuer\x12\x1aissuer URLs must be unique\x1a5this.oidc_issuers.map(issuer, issuer.issuer).unique()\x1a\xb3\x01\n" +
-	"\x19machine_audience.required\x127machine callers and the session reader need an audience\x1a](size(this.machine_callers) == 0 && this.session_reader == '') || this.machine_audience != ''\x1a\x9c\x01\n" +
-	"\x17session_reader.separate\x124the session reader must not also be a machine caller\x1aKthis.session_reader == '' || !(this.session_reader in this.machine_callers)\x1a\x89\x01\n" +
+	"\x12allow_version_skew\x18\x0f \x01(\bR\x10allowVersionSkew:\x89\x05\xbaH\x85\x05\x1ao\n" +
+	"\x1aoidc_issuers.unique_issuer\x12\x1aissuer URLs must be unique\x1a5this.oidc_issuers.map(issuer, issuer.issuer).unique()\x1a\xd4\x01\n" +
+	"!service_account_audience.required\x12?allowed ServiceAccounts and the session reader need an audience\x1an(size(this.allowed_service_accounts) == 0 && this.session_reader == '') || this.service_account_audience != ''\x1a\xae\x01\n" +
+	"\x17session_reader.separate\x12=the session reader must not also be an allowed ServiceAccount\x1aTthis.session_reader == '' || !(this.session_reader in this.allowed_service_accounts)\x1a\x89\x01\n" +
 	"\x16chart_release.required\x12:chart_release is required unless allow_version_skew is set\x1a3this.allow_version_skew || this.chart_release != ''B\x16\n" +
 	"\x14_oidc_username_claimB\x14\n" +
-	"\x12_oidc_groups_claimB\x13\n" +
-	"\x11_machine_audienceB\x15\n" +
+	"\x12_oidc_groups_claimB\x1b\n" +
+	"\x19_service_account_audienceB\x15\n" +
 	"\x13_authorization_mode\"v\n" +
 	"\n" +
 	"OIDCIssuer\x12\x1f\n" +

@@ -45,12 +45,12 @@ func ServiceAccountUser(namespacedName string) (string, error) {
 	return serviceAccountPrefix + namespace + ":" + name, nil
 }
 
-// newMachineAuthenticator authenticates ServiceAccount tokens with
+// newTokenReviewAuthenticator authenticates ServiceAccount tokens with
 // TokenReviews for one audience, through the API server's token cache: an
 // authenticated token is remembered for ttl, concurrent reviews of one token
 // are sent once, and a refusal is not remembered, so a caller whose token was
 // just mounted is not held off.
-func newMachineAuthenticator(reviews TokenReviewer, audience string, ttl time.Duration) authenticator.Token {
+func newTokenReviewAuthenticator(reviews TokenReviewer, audience string, ttl time.Duration) authenticator.Token {
 	return cache.New(tokenReviewAuthenticator{reviews: reviews, audience: audience}, false, ttl, 0)
 }
 

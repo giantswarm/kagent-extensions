@@ -1,7 +1,7 @@
 // Package e2e proves the binary's authenticator and authorizer against a
 // running kagent installation: it swaps the controller's image for the
 // binary's, mounts its extensions configuration, and calls the controller
-// API directly, past any edge, as people, machines and the session reader.
+// API directly, past any edge, as end users, ServiceAccounts and the session reader.
 package e2e
 
 import (
@@ -36,9 +36,9 @@ import (
 )
 
 const (
-	testIssuer      = "https://e2e-issuer.kagent-extensions.test"
-	testAudience    = "e2e-portal"
-	machineAudience = "kagent"
+	testIssuer             = "https://e2e-issuer.kagent-extensions.test"
+	testAudience           = "e2e-portal"
+	serviceAccountAudience = "kagent"
 
 	boundUser   = "e2e@example.com"
 	unboundUser = "e2e-stranger@example.com"
@@ -47,10 +47,10 @@ const (
 	// delete of sessions anywhere.
 	creatorUser = "e2e-creator@example.com"
 
-	machineAccount  = "e2e-machine"
+	listerAccount   = "e2e-lister"
 	strangerAccount = "e2e-stranger"
 	readerAccount   = "e2e-reader"
-	// deleterAccount is a machine caller bound to a cluster-wide delete of
+	// deleterAccount is an allowed ServiceAccount bound to a cluster-wide delete of
 	// sessions, and to nothing else.
 	deleterAccount = "e2e-session-deleter"
 
@@ -68,18 +68,18 @@ const (
 // TestAuthorization runs the controller as the binary and proves, over the
 // controller's own port:
 //   - a bearer is the only identity: identity headers alone are refused, and
-//     beside an unbound person's token they change nothing;
-//   - a person's token is verified against the configured issuer and one of
-//     its audiences, and Kubernetes RBAC on the person and the token's groups
-//     decides what the person sees and starts;
+//     beside an unbound end user's token they change nothing;
+//   - an end user's token is verified against the configured issuer and one of
+//     its audiences, and Kubernetes RBAC on the end user and the token's groups
+//     decides what the end user sees and starts;
 //   - a ServiceAccount is admitted only with a token for the controller's
 //     audience and only when it is allowlisted, and is reviewed under its own
 //     name;
 //   - the session reader may get a Session by ID and nothing else;
 //   - a Session another caller created is deleted only by a caller RBAC
 //     grants a cluster-wide delete of sessions: a ServiceAccount granted the
-//     cluster-wide list alone, and another person, are answered as if it did
-//     not exist, and a person deletes their own with no grant. This needs a
+//     cluster-wide list alone, and another end user, are answered as if it did
+//     not exist, and an end user deletes their own with no grant. This needs a
 //     ready Agent (agentEnv).
 //
 // It rolls the controller twice, so it stays sequential.
@@ -92,10 +92,10 @@ func TestAuthorization(t *testing.T) {
 		OidcIssuers: []*configv1.OIDCIssuer{{
 			Issuer: testIssuer, Audiences: []string{"e2e-ui", testAudience}, JwksUrl: keysURL,
 		}},
-		MachineCallers:  []string{env.namespace + "/" + machineAccount, env.namespace + "/" + deleterAccount},
-		SessionReader:   env.namespace + "/" + readerAccount,
-		MachineAudience: new(machineAudience),
-		ChartRelease:    forkRelease(t),
+		AllowedServiceAccounts: []string{env.namespace + "/" + listerAccount, env.namespace + "/" + deleterAccount},
+		SessionReader:          env.namespace + "/" + readerAccount,
+		ServiceAccountAudience: new(serviceAccountAudience),
+		ChartRelease:           forkRelease(t),
 	})
 	conn := env.controllerConn(t)
 	harnesses := apiv1.NewHarnessServiceClient(conn)
@@ -119,8 +119,8 @@ func TestAuthorization(t *testing.T) {
 		_, err := sessions.CreateSession(ctx, &apiv1.CreateSessionRequest{Agent: agent, RequestId: uuid.NewString()})
 		return status.Code(err)
 	}
-	person := func(email string, groups ...string) context.Context {
-		claims := signer.personClaims(email, groups...)
+	endUser := func(email string, groups ...string) context.Context {
+		claims := signer.endUserClaims(email, groups...)
 		return withBearer(t.Context(), signer.sign(t, claims))
 	}
 
@@ -130,8 +130,8 @@ func TestAuthorization(t *testing.T) {
 		require.Equal(t, codes.Unauthenticated, status.Code(err), "ListHarnesses() error = %v", err)
 	})
 
-	t.Run("a person bound through their user", func(t *testing.T) {
-		ctx := person(boundUser)
+	t.Run("an end user bound through their user", func(t *testing.T) {
+		ctx := endUser(boundUser)
 		require.EventuallyWithT(t, func(c *assert.CollectT) {
 			assert.NotEmpty(c, roster(c, ctx))
 		}, time.Minute, time.Second, "the RoleBinding did not take effect")
@@ -139,22 +139,22 @@ func TestAuthorization(t *testing.T) {
 		require.NotContains(t, []codes.Code{codes.PermissionDenied, codes.Unauthenticated}, code, "CreateSession() on %s is admitted and fails on the missing Agent, got %s", absentAgent, code)
 	})
 
-	t.Run("a person bound nowhere", func(t *testing.T) {
-		ctx := person(unboundUser)
+	t.Run("an end user bound nowhere", func(t *testing.T) {
+		ctx := endUser(unboundUser)
 		require.Empty(t, roster(t, ctx))
 		require.Equal(t, codes.PermissionDenied, createSession(ctx))
 
-		// Headers that name the bound person beside the token change nothing.
+		// Headers that name the bound end user beside the token change nothing.
 		forged := metadata.AppendToOutgoingContext(ctx, "x-user-id", boundUser, "x-user-groups", boundGroup, "x-agent-name", "kagent/any")
 		require.Empty(t, roster(t, forged))
 		require.Equal(t, codes.PermissionDenied, createSession(forged))
 	})
 
-	t.Run("a person bound through a group of their token", func(t *testing.T) {
-		require.NotEmpty(t, roster(t, person(unboundUser, boundGroup)))
-		require.Empty(t, roster(t, person(unboundUser, "another-team")), "another group admits nothing")
+	t.Run("an end user bound through a group of their token", func(t *testing.T) {
+		require.NotEmpty(t, roster(t, endUser(unboundUser, boundGroup)))
+		require.Empty(t, roster(t, endUser(unboundUser, "another-team")), "another group admits nothing")
 
-		masters := person(unboundUser, "system:masters")
+		masters := endUser(unboundUser, "system:masters")
 		require.Empty(t, roster(t, masters), "a reserved group admits nothing")
 		require.Equal(t, codes.PermissionDenied, createSession(masters))
 	})
@@ -163,32 +163,32 @@ func TestAuthorization(t *testing.T) {
 		otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
 		require.NoError(t, err)
 		for name, token := range map[string]string{
-			"another audience": signer.sign(t, with(signer.personClaims(boundUser), "aud", "another-client")),
-			"another issuer":   signer.sign(t, with(signer.personClaims(boundUser), "iss", "https://evil.example.com")),
-			"another key":      (&tokenSigner{key: otherKey, kid: signer.kid}).sign(t, signer.personClaims(boundUser)),
-			"expired":          signer.sign(t, with(signer.personClaims(boundUser), "exp", time.Now().Add(-time.Hour).Unix())),
-			"unsigned":         unsigned(t, signer.personClaims(boundUser)),
+			"another audience": signer.sign(t, with(signer.endUserClaims(boundUser), "aud", "another-client")),
+			"another issuer":   signer.sign(t, with(signer.endUserClaims(boundUser), "iss", "https://evil.example.com")),
+			"another key":      (&tokenSigner{key: otherKey, kid: signer.kid}).sign(t, signer.endUserClaims(boundUser)),
+			"expired":          signer.sign(t, with(signer.endUserClaims(boundUser), "exp", time.Now().Add(-time.Hour).Unix())),
+			"unsigned":         unsigned(t, signer.endUserClaims(boundUser)),
 		} {
 			_, err := harnesses.ListHarnesses(withBearer(t.Context(), token), &apiv1.ListHarnessesRequest{Namespace: env.namespace})
 			require.Equal(t, codes.Unauthenticated, status.Code(err), "%s: ListHarnesses() error = %v", name, err)
 		}
 	})
 
-	t.Run("a machine", func(t *testing.T) {
+	t.Run("a ServiceAccount", func(t *testing.T) {
 		allCreators := func(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
 			_, err := sessions.ListSessions(ctx, &apiv1.ListSessionsRequest{AllCreators: true})
 			return err
 		}
-		require.NoError(t, allCreators(withBearer(t.Context(), env.serviceAccountToken(t, machineAccount, machineAudience))))
-		require.Equal(t, codes.Unauthenticated, status.Code(allCreators(withBearer(t.Context(), env.serviceAccountToken(t, machineAccount, "another-audience")))), "a token for another audience")
-		require.Equal(t, codes.Unauthenticated, status.Code(allCreators(withBearer(t.Context(), env.serviceAccountToken(t, strangerAccount, machineAudience)))), "a ServiceAccount off the allowlist")
-		require.Equal(t, codes.PermissionDenied, status.Code(allCreators(person(boundUser))), "a person without the cluster-wide list")
+		require.NoError(t, allCreators(withBearer(t.Context(), env.serviceAccountToken(t, listerAccount, serviceAccountAudience))))
+		require.Equal(t, codes.Unauthenticated, status.Code(allCreators(withBearer(t.Context(), env.serviceAccountToken(t, listerAccount, "another-audience")))), "a token for another audience")
+		require.Equal(t, codes.Unauthenticated, status.Code(allCreators(withBearer(t.Context(), env.serviceAccountToken(t, strangerAccount, serviceAccountAudience)))), "a ServiceAccount off the allowlist")
+		require.Equal(t, codes.PermissionDenied, status.Code(allCreators(endUser(boundUser))), "an end user without the cluster-wide list")
 	})
 
 	t.Run("the session reader", func(t *testing.T) {
-		ctx := withBearer(t.Context(), env.serviceAccountToken(t, readerAccount, machineAudience))
+		ctx := withBearer(t.Context(), env.serviceAccountToken(t, readerAccount, serviceAccountAudience))
 		_, err := sessions.GetSession(ctx, &apiv1.GetSessionRequest{SessionId: uuid.NewString()})
 		require.Equal(t, codes.NotFound, status.Code(err), "GetSession() of an unknown Session is admitted and not found, got %v", err)
 		_, err = sessions.ListSessions(ctx, &apiv1.ListSessionsRequest{})
@@ -201,9 +201,9 @@ func TestAuthorization(t *testing.T) {
 		if env.agent == nil {
 			t.Skip(agentEnv + " is not set: there is no Agent to start Sessions on")
 		}
-		creator := person(creatorUser)
-		machine := func(account string) context.Context {
-			return withBearer(t.Context(), env.serviceAccountToken(t, account, machineAudience))
+		creator := endUser(creatorUser)
+		asServiceAccount := func(account string) context.Context {
+			return withBearer(t.Context(), env.serviceAccountToken(t, account, serviceAccountAudience))
 		}
 		// exists answers GetSession of id as its creator.
 		exists := func(id string) codes.Code {
@@ -222,12 +222,12 @@ func TestAuthorization(t *testing.T) {
 		owned := env.startSession(t, sessions, signer, creatorUser, marker)
 
 		t.Run("a ServiceAccount granted a cluster-wide delete deletes it", func(t *testing.T) {
-			require.NoError(t, deleteSession(machine(deleterAccount), sessions, erased))
+			require.NoError(t, deleteSession(asServiceAccount(deleterAccount), sessions, erased))
 			require.Equal(t, codes.NotFound, exists(erased), "the Session outlived its delete")
 		})
 
 		t.Run("a ServiceAccount granted a cluster-wide list only is refused", func(t *testing.T) {
-			ctx := machine(machineAccount)
+			ctx := asServiceAccount(listerAccount)
 			// The grant is in effect: the ServiceAccount lists the Session.
 			require.Contains(t, allCreatorsSessions(t, ctx, sessions, env.agent), listed, "the all-creators list lacks the Session")
 			err := deleteSession(ctx, sessions, listed)
@@ -235,8 +235,8 @@ func TestAuthorization(t *testing.T) {
 			require.Equal(t, codes.OK, exists(listed), "the refused delete removed the Session")
 		})
 
-		t.Run("a person deletes only their own", func(t *testing.T) {
-			ctx := person(unboundUser)
+		t.Run("an end user deletes only their own", func(t *testing.T) {
+			ctx := endUser(unboundUser)
 			err := deleteSession(ctx, sessions, owned)
 			requireSameAsMissing(t, ctx, sessions, err)
 			require.Equal(t, codes.OK, exists(owned), "the refused delete removed the Session")
@@ -258,10 +258,10 @@ func requireSameAsMissing(t *testing.T, ctx context.Context, sessions apiv1.Sess
 }
 
 // startSession starts a Session named marker on the Agent of agentEnv as the
-// person email. deleteSessionsAtEnd removes it.
+// end user email. deleteSessionsAtEnd removes it.
 func (e *environment) startSession(t *testing.T, sessions apiv1.SessionServiceClient, signer *tokenSigner, email, marker string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(withBearer(t.Context(), signer.sign(t, signer.personClaims(email))), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(withBearer(t.Context(), signer.sign(t, signer.endUserClaims(email))), 4*time.Minute)
 	defer cancel()
 	request := &apiv1.CreateSessionRequest{Agent: e.agent, RequestId: uuid.NewString(), Name: marker}
 	var created *apiv1.CreateSessionResponse
@@ -280,13 +280,13 @@ func (e *environment) startSession(t *testing.T, sessions apiv1.SessionServiceCl
 }
 
 // deleteSessionsAtEnd deletes, when the test ends, every Session of the
-// person email on the Agent of agentEnv that is named marker: a Session the
+// end user email on the Agent of agentEnv that is named marker: a Session the
 // test deleted already is not listed, and one whose create did not complete
 // is.
 func (e *environment) deleteSessionsAtEnd(t *testing.T, sessions apiv1.SessionServiceClient, signer *tokenSigner, email, marker string) {
 	t.Helper()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(withBearer(context.Background(), signer.sign(t, signer.personClaims(email))), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(withBearer(context.Background(), signer.sign(t, signer.endUserClaims(email))), 5*time.Minute)
 		defer cancel()
 		page := &apiv1.PageRequest{}
 		var ids []string
@@ -364,7 +364,7 @@ func with(claims jwt.MapClaims, key string, value any) jwt.MapClaims {
 	return claims
 }
 
-// tokenSigner signs people's tokens with a key the controller fetches from the
+// tokenSigner signs end users' tokens with a key the controller fetches from the
 // in-cluster key set.
 type tokenSigner struct {
 	key *rsa.PrivateKey
@@ -389,7 +389,7 @@ func (s *tokenSigner) keySet(t *testing.T) string {
 	return string(keys)
 }
 
-func (s *tokenSigner) personClaims(email string, groups ...string) jwt.MapClaims {
+func (s *tokenSigner) endUserClaims(email string, groups ...string) jwt.MapClaims {
 	return jwt.MapClaims{
 		"iss": testIssuer, "sub": "e2e-" + email, "aud": testAudience,
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
@@ -425,9 +425,9 @@ func (e *environment) serviceAccountToken(t *testing.T, serviceAccount, audience
 
 // grantFixtures creates what the binary and the callers need, and removes it
 // after: the controller may review tokens and access, list Namespaces; the
-// bound person and group may list the Harnesses of the controller's namespace
+// bound end user and group may list the Harnesses of the controller's namespace
 // and start Sessions in a tenant namespace of the test's own, where no binding
-// of the installation applies; the machine may list every creator's Sessions;
+// of the installation applies; the ServiceAccount may list every creator's Sessions;
 // the session reader may get a Session; the deleter may delete every
 // creator's Sessions; the creator may start Sessions on the Agent of agentEnv.
 func (e *environment) grantFixtures(t *testing.T) {
@@ -438,7 +438,7 @@ func (e *environment) grantFixtures(t *testing.T) {
 		{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: boundGroup},
 	}
 	objects := []client{
-		serviceAccount(machineAccount), serviceAccount(strangerAccount), serviceAccount(readerAccount),
+		serviceAccount(listerAccount), serviceAccount(strangerAccount), serviceAccount(readerAccount),
 		clusterRole("e2e-extensions-controller",
 			rbacv1.PolicyRule{APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"tokenreviews"}, Verbs: []string{verbCreate}},
 			rbacv1.PolicyRule{APIGroups: []string{"authorization.k8s.io"}, Resources: []string{"subjectaccessreviews"}, Verbs: []string{verbCreate}},
@@ -455,8 +455,8 @@ func (e *environment) grantFixtures(t *testing.T) {
 			rbacv1.PolicyRule{APIGroups: []string{kagentGroup}, Resources: []string{sessionsResource}, Verbs: []string{verbCreate}},
 		),
 		roleBinding("e2e-extensions-caller", e.tenant, callers...),
-		clusterRole("e2e-extensions-machine", rbacv1.PolicyRule{APIGroups: []string{kagentGroup}, Resources: []string{sessionsResource}, Verbs: []string{verbList}}),
-		clusterRoleBinding("e2e-extensions-machine", rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: machineAccount, Namespace: e.namespace}),
+		clusterRole("e2e-extensions-lister", rbacv1.PolicyRule{APIGroups: []string{kagentGroup}, Resources: []string{sessionsResource}, Verbs: []string{verbList}}),
+		clusterRoleBinding("e2e-extensions-lister", rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: listerAccount, Namespace: e.namespace}),
 		clusterRole("e2e-extensions-reader", rbacv1.PolicyRule{APIGroups: []string{kagentGroup}, Resources: []string{sessionsResource}, Verbs: []string{verbGet}}),
 		clusterRoleBinding("e2e-extensions-reader", rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: readerAccount, Namespace: e.namespace}),
 		serviceAccount(deleterAccount),

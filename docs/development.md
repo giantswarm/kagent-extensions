@@ -30,7 +30,7 @@ go test -race ./...
 ```
 
 Tests that depend on time use `testing/synctest`, which runs them on a fake
-clock. A synctest test cannot talk to an `httptest` server, so the machine
+clock. A synctest test cannot talk to an `httptest` server, so the ServiceAccount
 tests configure an issuer they never contact.
 
 `TestRulesFollowTheFork` and `TestOptionsFollowTheForkController` run

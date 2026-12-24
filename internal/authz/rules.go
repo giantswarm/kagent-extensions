@@ -70,7 +70,7 @@ var rules = map[string]rule{
 	sessionType: {created: sessionsResource},
 	// Every creator's Sessions span every tenant: listing them is reviewed as
 	// a cluster-wide list of the sessions resource, and deleting one the
-	// caller did not create as a cluster-wide delete. A person is normally
+	// caller did not create as a cluster-wide delete. An end user is normally
 	// granted neither.
 	"SessionAllCreators": {clusterWide: sessionsResource},
 	// The Namespace roster names every tenant, so it is read as a
@@ -80,7 +80,7 @@ var rules = map[string]rule{
 	// cluster-wide list of WorkerPools; its families are scoped again after.
 	"SystemSummary": {clusterWide: workerPoolsResource},
 
-	// The services return only the caller's own rows: a person's memories
+	// The services return only the caller's own rows: an end user's memories
 	// are keyed by their user ID.
 	"Checkpoint":   {},
 	"ScheduledRun": {},

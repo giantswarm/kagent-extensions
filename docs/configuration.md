@@ -10,16 +10,16 @@ schema is `proto/kagent/extensions/config/v1/extensions.proto`.
 
 | Field | Default | Description |
 |---|---|---|
-| `oidcIssuers` | required | the issuers of people's tokens |
+| `oidcIssuers` | required | the issuers of end users' tokens |
 | `oidcIssuers[].issuer` | required | the issuer identifier, the token's `iss` |
 | `oidcIssuers[].audiences` | required | the client IDs a token must name one of in `aud` (RFC 9068 section 4) |
 | `oidcIssuers[].jwksUrl` | the `jwks_uri` of the issuer's discovery document | where the issuer's keys are read; an in-cluster `http://` URL is accepted |
 | `oidcUsernameClaim` | `email` | as the API server's `--oidc-username-claim`; a token whose `email` is not verified is refused |
-| `oidcGroupsClaim` | `groups` | as `--oidc-groups-claim`; empty gives people no groups |
+| `oidcGroupsClaim` | `groups` | as `--oidc-groups-claim`; empty gives end users no groups |
 | `oidcUsernamePrefix`, `oidcGroupsPrefix` | empty | as `--oidc-username-prefix` and `--oidc-groups-prefix` |
-| `machineAudience` | `kagent` | the audience a ServiceAccount token must be bound to |
-| `machineCallers` | none | ServiceAccounts admitted as machines, `<namespace>/<name>` |
-| `sessionReader` | none | the ServiceAccount `<namespace>/<name>` that may get any Session, not also a machine caller |
+| `serviceAccountAudience` | `kagent` | the audience a ServiceAccount token must be bound to |
+| `allowedServiceAccounts` | none | the ServiceAccounts admitted as callers, `<namespace>/<name>`; any other is refused |
+| `sessionReader` | none | the ServiceAccount `<namespace>/<name>` that may get any Session, not also an allowed ServiceAccount |
 | `tokenReviewCacheTtl` | `10s` | how long an authenticated ServiceAccount token is remembered |
 | `authorizationMode` | `kubernetes` | `kubernetes` reviews calls against RBAC, `noop` permits every authenticated caller |
 | `namespaceSelector`, `includeNamespaces` | empty | the namespaces a collection read ranges over while `watchNamespaces` is empty |
@@ -54,8 +54,8 @@ controller. The table maps the 1.x settings to the two files.
 | `KAGENT_AUTHORIZATION_SESSION_READER_SERVICE_ACCOUNT` | `sessionReader` | klaus-gateway's ServiceAccount while refusal notices are on; empty admits none |
 | `KAGENT_AUTHORIZATION_GROUPS_CLAIM` | `oidcGroupsClaim` | `groups` |
 | `KAGENT_AUTHORIZATION_GROUPS_PREFIX`, `KAGENT_AUTHORIZATION_USERNAME_PREFIX` | `oidcGroupsPrefix`, `oidcUsernamePrefix` | the API server's OIDC prefixes (empty) |
-| `KAGENT_AUTHORIZATION_SERVICE_ACCOUNT_TOKEN_AUDIENCE` | `machineAudience` | `kagent` |
-| (any ServiceAccount with that audience) | `machineCallers` | workspace-manager while workspaces are on, agent-platform-operator while organizations are on; any other ServiceAccount is refused |
+| `KAGENT_AUTHORIZATION_SERVICE_ACCOUNT_TOKEN_AUDIENCE` | `serviceAccountAudience` | `kagent` |
+| (any ServiceAccount with that audience) | `allowedServiceAccounts` | workspace-manager while workspaces are on, agent-platform-operator while organizations are on; any other ServiceAccount is refused |
 | `KAGENT_AUTH_ISSUER`, `KAGENT_AUTH_AUDIENCES`, `KAGENT_AUTH_JWKS_URL`, `KAGENT_AUTH_JWKS_ALLOW_HTTP` | `oidcIssuers` | a list of issuers with `issuer`, `audiences`, and `jwksUrl`; an in-cluster `http://` key set is accepted |
 | `KAGENT_AUTH_USER_ID_CLAIM=email` | `oidcUsernameClaim: email` | `email`; a token whose email is not verified is refused |
 | `KAGENT_AUTH_MODE=trusted-proxy` | none | the binary reads the bearer token alone; `server.auth.mode` in `controller.yaml` is not read |
@@ -76,8 +76,8 @@ oidcIssuers:
     jwksUrl: http://dex.giantswarm.svc.cluster.local:5556/keys
 oidcUsernameClaim: email
 oidcGroupsClaim: groups
-machineAudience: kagent
-machineCallers:
+serviceAccountAudience: kagent
+allowedServiceAccounts:
   - agent-platform/workspace-manager
   - agent-platform/agent-platform-operator
 sessionReader: agent-platform/klaus-gateway
@@ -104,10 +104,10 @@ those flags.
 
 ## The user ID
 
-Records (Sessions, Checkpoints, memories) are keyed on the person's raw user ID
+Records (Sessions, Checkpoints, memories) are keyed on the end user's raw user ID
 (the `email` claim), as the 1.x controller stored them, so Sessions converted
 from a 1.x database stay with their creator. OIDC names `iss` and `sub` as the
 only stable identifier; an email can be reassigned, and two issuers that
-assert the same email name the same person here. List only issuers that may
+assert the same email name the same end user here. List only issuers that may
 speak for each other's users. Moving to `sub` needs a data migration of every
 record's owner and is a separate decision.

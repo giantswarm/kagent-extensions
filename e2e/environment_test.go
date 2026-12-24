@@ -44,10 +44,10 @@ const (
 	// namespaceEnv names the controller's namespace, kagent by default.
 	namespaceEnv = "KAGENT_E2E_NAMESPACE"
 	// issuerImageEnv names an image with busybox's httpd, which serves the
-	// people's key set in the cluster.
+	// end users' key set in the cluster.
 	issuerImageEnv     = "KAGENT_E2E_ISSUER_IMAGE"
 	defaultIssuerImage = "gsoci.azurecr.io/giantswarm/busybox:1.37.0"
-	// agentEnv names a ready Agent, <namespace>/<name>, that people start
+	// agentEnv names a ready Agent, <namespace>/<name>, that end users start
 	// Sessions on; the tests that need a Session skip without it.
 	agentEnv = "KAGENT_E2E_AGENT"
 

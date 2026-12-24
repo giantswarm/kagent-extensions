@@ -13,7 +13,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 )
 
-// Issuer is an OpenID Connect issuer whose tokens identify people, and the
+// Issuer is an OpenID Connect issuer whose tokens identify end users, and the
 // audiences (client IDs) a token of it must name one of (RFC 9068 section 4).
 type Issuer struct {
 	URL       string
@@ -28,7 +28,7 @@ func (i Issuer) validate() error {
 		return errors.New("an issuer needs its URL")
 	}
 	if len(i.Audiences) == 0 {
-		return fmt.Errorf("issuer %q needs an audience: without one a token of any of its clients identifies a person", i.URL)
+		return fmt.Errorf("issuer %q needs an audience: without one a token of any of its clients identifies an end user", i.URL)
 	}
 	if slices.Contains(i.Audiences, "") {
 		return fmt.Errorf("issuer %q has an empty audience", i.URL)
@@ -36,8 +36,8 @@ func (i Issuer) validate() error {
 	return nil
 }
 
-// personSigningAlgs are the algorithms a person's token may be signed with.
-var personSigningAlgs = []string{oidc.RS256, oidc.ES256, oidc.ES384, oidc.PS256}
+// endUserSigningAlgs are the algorithms an end user's token may be signed with.
+var endUserSigningAlgs = []string{oidc.RS256, oidc.ES256, oidc.ES384, oidc.PS256}
 
 // discoveryTimeout bounds one discovery of an issuer.
 const discoveryTimeout = 10 * time.Second
@@ -48,7 +48,7 @@ const rediscoverAfter = 5 * time.Second
 
 // issuerVerifier verifies the tokens of one issuer. It discovers the issuer on
 // first use rather than at startup, so a controller starts while its issuer
-// is unreachable and refuses people's calls until the issuer answers.
+// is unreachable and refuses their calls until the issuer answers.
 type issuerVerifier struct {
 	issuer Issuer
 	client *http.Client
@@ -97,7 +97,7 @@ func (v *issuerVerifier) idTokenVerifier(ctx context.Context) (*oidc.IDTokenVeri
 	// The key set keeps the context it is built with for every later fetch, so
 	// it gets one that carries the client and outlives this call.
 	keyContext := oidc.ClientContext(context.Background(), v.client)
-	config := &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: personSigningAlgs, Now: v.now}
+	config := &oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: endUserSigningAlgs, Now: v.now}
 	if v.issuer.JWKSURL != "" {
 		v.verifier = oidc.NewVerifier(v.issuer.URL, oidc.NewRemoteKeySet(keyContext, v.issuer.JWKSURL), config)
 		return v.verifier, nil
@@ -137,15 +137,15 @@ func groupsFromClaim(value any, claim string) ([]string, error) {
 }
 
 // reservedPrefix starts the users and groups Kubernetes itself assigns:
-// ServiceAccounts, nodes, system:masters. A person never maps to one, so a
-// person cannot be reviewed as a ServiceAccount or as a cluster administrator.
+// ServiceAccounts, nodes, system:masters. An end user never maps to one, so
+// it cannot be reviewed as a ServiceAccount or as a cluster administrator.
 const reservedPrefix = "system:"
 
 // authenticatedGroup is the group the API server adds to every authenticated
 // user; a review without it would deny what a binding to that group grants.
 const authenticatedGroup = "system:authenticated"
 
-// claimMapping is how a person's token maps to a Kubernetes user, as the API
+// claimMapping is how an end user's token maps to a Kubernetes user, as the API
 // server's --oidc-username-claim, --oidc-groups-claim, --oidc-username-prefix
 // and --oidc-groups-prefix map it.
 type claimMapping struct {
@@ -153,7 +153,7 @@ type claimMapping struct {
 	usernamePrefix, groupsPrefix string
 }
 
-// reviewedAs maps a person's unprefixed user ID and groups to the subject the
+// reviewedAs maps an end user's unprefixed user ID and groups to the subject the
 // API server authenticates from the same token. A name that lands in the
 // reserved system: space maps to no subject.
 func (m claimMapping) reviewedAs(userID string, groups []string) (string, []string, error) {

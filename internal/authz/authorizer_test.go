@@ -23,7 +23,7 @@ import (
 const (
 	checkpointType       = "Checkpoint"
 	memoryType           = "Memory"
-	machineUser          = "system:serviceaccount:agent-platform:workspace-manager"
+	serviceAccountUser   = "system:serviceaccount:agent-platform:workspace-manager"
 	readerUser           = "system:serviceaccount:agent-platform:klaus-gateway"
 	sessionID            = "0b9a7f0e-6a0c-4d38-9a1e-8c4f2f0b4a11"
 	aliceReviewed        = "oidc:alice@example.com"
@@ -143,18 +143,18 @@ func (s reviewedSession) ReviewedAs() (string, []string, error) {
 	return s.user, slices.Clone(s.groups), s.err
 }
 
-// person is alice's session, reviewed under the OIDC prefixes with the given
+// endUser is alice's session, reviewed under the OIDC prefixes with the given
 // reviewed groups beside system:authenticated.
-func person(groups ...string) reviewedSession {
+func endUser(groups ...string) reviewedSession {
 	return reviewedSession{
 		p:    auth.Principal{ID: aliceEmail, Claims: map[string]any{"email": aliceEmail}},
 		user: aliceReviewed, groups: append([]string{authenticatedGroup}, groups...),
 	}
 }
 
-func machine() reviewedSession {
+func serviceAccount() reviewedSession {
 	groups := []string{authenticatedGroup, serviceAccountsGroup}
-	return reviewedSession{p: auth.Principal{ID: machineUser}, user: machineUser, groups: groups}
+	return reviewedSession{p: auth.Principal{ID: serviceAccountUser}, user: serviceAccountUser, groups: groups}
 }
 
 func reader() auth.Principal {
@@ -170,7 +170,7 @@ func asReader(ctx context.Context, principal auth.Principal) context.Context {
 }
 
 // otherSession is a session of a kind the authorizer does not know, carrying
-// a principal that looks like a person's.
+// a principal that looks like an end user's.
 type otherSession struct{ p auth.Principal }
 
 func (s otherSession) Principal() auth.Principal { return s.p }
@@ -180,7 +180,7 @@ func (s otherSession) Principal() auth.Principal { return s.p }
 func TestCheckReviewsTheSessionsSubject(t *testing.T) {
 	reviews := &fakeReviews{grants: []grant{{subject: orgACMEReviewed, verb: getVerb, resource: agentsResource, namespace: orgACME}}}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
-	alice := person(orgACMEReviewed)
+	alice := endUser(orgACMEReviewed)
 	ctx := as(t.Context(), alice)
 	mallory := auth.Principal{ID: "mallory@example.com", Claims: map[string]any{"groups": []string{"system:masters"}}}
 
@@ -196,13 +196,13 @@ func TestCheckReviewsTheSessionsSubject(t *testing.T) {
 	require.Equal(t, &authorizationv1.ResourceAttributes{Group: apiGroup, Resource: agentsResource, Verb: getVerb, Namespace: orgACME, Name: agentName}, sent[0].ResourceAttributes)
 }
 
-// A caller that maps to no subject, such as a person in a reserved group, is
+// A caller that maps to no subject, such as an end user in a reserved group, is
 // refused what a review decides and gets empty collections, while its owner's
 // records stay with their service.
 func TestCheckRefusesACallerWithoutASubject(t *testing.T) {
 	reviews := &fakeReviews{grants: []grant{{subject: "system:masters", verb: getVerb, resource: agentsResource}}}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
-	unmapped := reviewedSession{p: person().p, err: errors.New(`the group "system:masters" is reserved for Kubernetes`)}
+	unmapped := reviewedSession{p: endUser().p, err: errors.New(`the group "system:masters" is reserved for Kubernetes`)}
 	ctx := as(t.Context(), unmapped)
 
 	require.ErrorContains(t, authorizer.Check(ctx, unmapped.p, auth.VerbGet, auth.Resource{Type: agentType, Namespace: orgACME}), "is reserved for Kubernetes")
@@ -215,19 +215,19 @@ func TestCheckRefusesACallerWithoutASubject(t *testing.T) {
 
 func TestCheckAllCreatorsIsAClusterWideList(t *testing.T) {
 	reviews := &fakeReviews{grants: []grant{
-		{subject: machineUser, verb: listVerb, resource: sessionsResourceName},
+		{subject: serviceAccountUser, verb: listVerb, resource: sessionsResourceName},
 		{subject: orgACMEReviewed, verb: listVerb, resource: sessionsResourceName, namespace: orgACME},
 	}}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
 
-	require.NoError(t, authorizer.Check(as(t.Context(), machine()), machine().p, auth.VerbGet, auth.Resource{Type: allCreatorsType}))
+	require.NoError(t, authorizer.Check(as(t.Context(), serviceAccount()), serviceAccount().p, auth.VerbGet, auth.Resource{Type: allCreatorsType}))
 	sent := reviews.sent()
 	require.Len(t, sent, 1)
-	require.Equal(t, machineUser, sent[0].User)
+	require.Equal(t, serviceAccountUser, sent[0].User)
 	require.Equal(t, []string{authenticatedGroup, serviceAccountsGroup}, sent[0].Groups)
 	require.Equal(t, &authorizationv1.ResourceAttributes{Group: apiGroup, Resource: sessionsResourceName, Verb: listVerb}, sent[0].ResourceAttributes)
 
-	alice := person(orgACMEReviewed)
+	alice := endUser(orgACMEReviewed)
 	err := authorizer.Check(as(t.Context(), alice), alice.p, auth.VerbGet, auth.Resource{Type: allCreatorsType})
 	require.ErrorContains(t, err, "may not list sessions.api.kagent.dev")
 }
@@ -242,7 +242,7 @@ func TestCheckAllCreatorsDeleteIsAClusterWideDelete(t *testing.T) {
 	reviews := &fakeReviews{grants: []grant{
 		{subject: eraserUser, verb: listVerb, resource: sessionsResourceName},
 		{subject: eraserUser, verb: deleteVerb, resource: sessionsResourceName},
-		{subject: machineUser, verb: listVerb, resource: sessionsResourceName},
+		{subject: serviceAccountUser, verb: listVerb, resource: sessionsResourceName},
 		{subject: orgACMEReviewed, verb: deleteVerb, resource: sessionsResourceName, namespace: orgACME},
 	}}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
@@ -255,8 +255,8 @@ func TestCheckAllCreatorsDeleteIsAClusterWideDelete(t *testing.T) {
 	require.Len(t, sent, 1)
 	require.Equal(t, &authorizationv1.ResourceAttributes{Group: apiGroup, Resource: sessionsResourceName, Verb: deleteVerb}, sent[0].ResourceAttributes)
 
-	require.ErrorContains(t, deleteOther(machine()), machineUser+" may not delete sessions.api.kagent.dev: no rule")
-	alice := person(orgACMEReviewed)
+	require.ErrorContains(t, deleteOther(serviceAccount()), serviceAccountUser+" may not delete sessions.api.kagent.dev: no rule")
+	alice := endUser(orgACMEReviewed)
 	require.ErrorContains(t, deleteOther(alice), aliceReviewed+" may not delete sessions.api.kagent.dev: no rule")
 }
 
@@ -277,15 +277,15 @@ func TestCheckSessionCreate(t *testing.T) {
 		return authorizer.Check(ctx, session.p, auth.VerbCreate, auth.Resource{Type: sessionType, Namespace: namespace})
 	}
 
-	require.NoError(t, create(person(orgACMEReviewed), orgACME))
-	require.ErrorContains(t, create(person("oidc:org-globex-viewers"), orgGlobex), "may not create sessions.api.kagent.dev in namespace org-globex")
-	require.ErrorContains(t, create(person(), orgACME), "may not get agents.api.kagent.dev triage in namespace org-acme")
+	require.NoError(t, create(endUser(orgACMEReviewed), orgACME))
+	require.ErrorContains(t, create(endUser("oidc:org-globex-viewers"), orgGlobex), "may not create sessions.api.kagent.dev in namespace org-globex")
+	require.ErrorContains(t, create(endUser(), orgACME), "may not get agents.api.kagent.dev triage in namespace org-acme")
 }
 
 func TestCheckLeavesOwnerScopedRecordsToTheirService(t *testing.T) {
 	reviews := &fakeReviews{}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
-	alice := person()
+	alice := endUser()
 	ctx := as(t.Context(), alice)
 
 	for _, check := range []struct {
@@ -321,12 +321,12 @@ func TestCheckPermitsTheControlPlane(t *testing.T) {
 }
 
 // The kind of caller is the session's, never the principal's: a principal
-// that looks like a person or like the control plane is refused when the
+// that looks like an end user or like the control plane is refused when the
 // session is not one the authenticator makes.
 func TestCheckRefusesCallersOfNoKnownKind(t *testing.T) {
 	reviews := &fakeReviews{grants: []grant{{subject: aliceReviewed, verb: getVerb, resource: agentsResource}}}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
-	alice := person().p
+	alice := endUser().p
 	resource := auth.Resource{Type: agentType, Namespace: orgACME, Name: agentName}
 
 	for name, ctx := range map[string]context.Context{
@@ -382,12 +382,12 @@ func TestCheckSessionReaderNeedsRBAC(t *testing.T) {
 func TestCheckRefusesWhatTheAPIServerDenies(t *testing.T) {
 	reviews := &fakeReviews{status: &authorizationv1.SubjectAccessReviewStatus{Allowed: true, Denied: true}}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
-	alice := person()
+	alice := endUser()
 	require.Error(t, authorizer.Check(as(t.Context(), alice), alice.p, auth.VerbGet, auth.Resource{Type: agentType, Namespace: orgACME}))
 }
 
 func TestCheckUnavailable(t *testing.T) {
-	alice := person()
+	alice := endUser()
 	for name, reviews := range map[string]*fakeReviews{
 		"request fails":    {err: errors.New("connection refused")},
 		"evaluation fails": {status: &authorizationv1.SubjectAccessReviewStatus{EvaluationError: "webhook timed out"}},
@@ -412,7 +412,7 @@ func TestCheckReusesADecisionForItsTTL(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reviews := &fakeReviews{grants: []grant{{subject: aliceReviewed, verb: getVerb, resource: agentsResource}}}
 		authorizer := newAuthorizer(t, reviews, nil, nil)
-		alice := person()
+		alice := endUser()
 		ctx := as(t.Context(), alice)
 		check := func() {
 			require.NoError(t, authorizer.Check(ctx, alice.p, auth.VerbGet, auth.Resource{Type: agentType, Namespace: orgACME, Name: agentName}))
@@ -433,7 +433,7 @@ func TestCheckSendsOneReviewForConcurrentMisses(t *testing.T) {
 		release := make(chan struct{})
 		reviews := &fakeReviews{grants: []grant{{subject: aliceReviewed, verb: getVerb, resource: agentsResource}}, wait: release}
 		authorizer := newAuthorizer(t, reviews, nil, nil)
-		alice := person()
+		alice := endUser()
 		ctx := as(t.Context(), alice)
 
 		var group sync.WaitGroup
@@ -450,7 +450,7 @@ func TestCheckSendsOneReviewForConcurrentMisses(t *testing.T) {
 }
 
 func TestScope(t *testing.T) {
-	alice := person(orgACMEReviewed)
+	alice := endUser(orgACMEReviewed)
 	tests := map[string]struct {
 		grants []grant
 		want   authorization.AuthorizationScope
@@ -481,7 +481,7 @@ func TestScope(t *testing.T) {
 // kagent API group, per namespace, and scoped by the attribute kagent matches
 // each family against: actors and templates by atespace, workers by namespace.
 func TestScopeOfSubstrateInventory(t *testing.T) {
-	alice := person(orgACMEReviewed)
+	alice := endUser(orgACMEReviewed)
 	tests := map[string]struct {
 		resource string
 		location string
@@ -504,7 +504,7 @@ func TestScopeOfSubstrateInventory(t *testing.T) {
 			require.NotEmpty(t, sent)
 			require.Equal(t, &authorizationv1.ResourceAttributes{Group: apiGroup, Resource: test.resource, Verb: listVerb}, sent[0].ResourceAttributes)
 
-			scope, err = authorizer.Scope(as(t.Context(), person()), person().p, auth.VerbList, resourceType)
+			scope, err = authorizer.Scope(as(t.Context(), endUser()), endUser().p, auth.VerbList, resourceType)
 			require.NoError(t, err)
 			require.Equal(t, authorization.ScopeNone, scope.Kind)
 		})
@@ -514,7 +514,7 @@ func TestScopeOfSubstrateInventory(t *testing.T) {
 func TestScopeOfRecordsWithoutRBAC(t *testing.T) {
 	reviews := &fakeReviews{}
 	authorizer := newAuthorizer(t, reviews, nil, nil)
-	alice := person()
+	alice := endUser()
 	ctx := as(t.Context(), alice)
 
 	scope, err := authorizer.Scope(ctx, alice.p, auth.VerbList, sessionType)
@@ -530,13 +530,13 @@ func TestScopeOfRecordsWithoutRBAC(t *testing.T) {
 
 func TestScopeRangesOverTheSelectedAndIncludedNamespaces(t *testing.T) {
 	namespaces := &fakeNamespaces{names: []string{orgACME, orgGlobex}}
-	reviews := &fakeReviews{grants: []grant{{subject: machineUser, verb: listVerb, resource: agentsResource, namespace: platformNamespace}}}
+	reviews := &fakeReviews{grants: []grant{{subject: serviceAccountUser, verb: listVerb, resource: agentsResource, namespace: platformNamespace}}}
 	authorizer := newAuthorizer(t, reviews, namespaces, func(c *Config) {
 		c.NamespaceSelector = labels.SelectorFromSet(labels.Set{"giantswarm.io/organization": "true"})
 		c.IncludedNamespaces = []string{platformNamespace}
 	})
 
-	scope, err := authorizer.Scope(as(t.Context(), machine()), machine().p, auth.VerbList, agentType)
+	scope, err := authorizer.Scope(as(t.Context(), serviceAccount()), serviceAccount().p, auth.VerbList, agentType)
 	require.NoError(t, err)
 	require.Equal(t, []string{platformNamespace}, scope.AnyOf[0].All[0].Values)
 	require.Equal(t, "giantswarm.io/organization=true", namespaces.selector)
@@ -553,7 +553,7 @@ func TestScopeUsesTheWatchedNamespaces(t *testing.T) {
 	namespaces := &fakeNamespaces{}
 	reviews := &fakeReviews{grants: []grant{{subject: aliceReviewed, verb: listVerb, resource: agentsResource, namespace: teamB}}}
 	authorizer := newAuthorizer(t, reviews, namespaces, func(c *Config) { c.Namespaces = []string{"team-a", teamB} })
-	alice := person()
+	alice := endUser()
 
 	scope, err := authorizer.Scope(as(t.Context(), alice), alice.p, auth.VerbList, agentType)
 	require.NoError(t, err)
@@ -562,7 +562,7 @@ func TestScopeUsesTheWatchedNamespaces(t *testing.T) {
 }
 
 func TestScopeUnavailable(t *testing.T) {
-	alice := person()
+	alice := endUser()
 	authorizer := newAuthorizer(t, &fakeReviews{}, &fakeNamespaces{err: errors.New("forbidden")}, nil)
 	_, err := authorizer.Scope(as(t.Context(), alice), alice.p, auth.VerbList, agentType)
 	require.ErrorIs(t, err, auth.ErrReviewUnavailable)
@@ -599,7 +599,7 @@ func TestScopeOverOrganizationsAndPublicAgents(t *testing.T) {
 		c.NamespaceSelector = selector
 		c.IncludedNamespaces = []string{publicAgents}
 	})
-	alice := person(orgACMEReviewed)
+	alice := endUser(orgACMEReviewed)
 
 	scope, err := authorizer.Scope(as(t.Context(), alice), alice.p, auth.VerbList, agentType)
 	require.NoError(t, err)

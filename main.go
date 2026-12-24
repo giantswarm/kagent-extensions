@@ -90,7 +90,7 @@ func loadControllerConfig(o options) (*configv1.ControllerConfig, error) {
 		return nil, err
 	}
 	if cfg.GetServer().GetAuth().GetServiceAccount() != nil {
-		return nil, errors.New("server.auth.serviceAccount is set: the controller would verify ServiceAccount tokens before this binary's authenticator and admit any ServiceAccount; leave it unset and name machine callers in extensions.yaml")
+		return nil, errors.New("server.auth.serviceAccount is set: the controller would verify ServiceAccount tokens before this binary's authenticator and admit any ServiceAccount; leave it unset and name allowed ServiceAccounts in extensions.yaml")
 	}
 	config.ResolveControllerPaths(cfg, o.controllerConfig)
 	paths := []string{cfg.GetDatabase().GetReadWrite().GetUrlFile(), cfg.GetPush().GetSigningPrivateKeyFile()}

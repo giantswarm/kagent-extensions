@@ -27,20 +27,20 @@ nothing.
 
 | Caller | Verified by | User | Groups |
 |---|---|---|---|
-| Person | Signature, issuer and expiry against one of `oidcIssuers` (discovery and key set, or `jwksUrl`); the token must name one of that issuer's `audiences` | `oidcUsernameClaim` (an `email` must be verified) | `oidcGroupsClaim`, from the verified token only |
-| Machine | A `TokenReview` with `machineAudience` in `spec.audiences`, cached for `tokenReviewCacheTtl`; an expired token is refused without a review; the ServiceAccount must be one of `machineCallers` | `system:serviceaccount:<namespace>:<name>` | as the API server names them |
-| Session reader | As a machine, for `sessionReader` | as a machine | as a machine |
+| End user | Signature, issuer and expiry against one of `oidcIssuers` (discovery and key set, or `jwksUrl`); the token must name one of that issuer's `audiences` | `oidcUsernameClaim` (an `email` must be verified) | `oidcGroupsClaim`, from the verified token only |
+| ServiceAccount | A `TokenReview` with `serviceAccountAudience` in `spec.audiences`, cached for `tokenReviewCacheTtl`; an expired token is refused without a review; the ServiceAccount must be one of `allowedServiceAccounts` | `system:serviceaccount:<namespace>:<name>` | as the API server names them |
+| Session reader | As a ServiceAccount, for `sessionReader` | as a ServiceAccount | as a ServiceAccount |
 
 Any other token is refused: a token of another issuer and an unsigned token
 among them. A Substrate actor JWT is verified by the controller itself
 (`runtimeauth`), before this authenticator is asked.
 
-A person's and a machine's records are keyed on their user ID as the token
+An end user's and a ServiceAccount's records are keyed on their user ID as the token
 names it (`Principal.ID`), not encoded with `auth.PrincipalID`, so records a
 1.x controller stored stay the caller's. A call to a runtime carries the user
 ID in `X-User-Id` and never the caller's bearer token.
 
-Machine `TokenReview` results are cached with the API server's own token cache
+ServiceAccount `TokenReview` results are cached with the API server's own token cache
 (`k8s.io/apiserver/pkg/authentication/token/cache`). Calls that arrive at the
 same time with the same token send one `TokenReview`. Failed reviews are not
 cached.
@@ -53,15 +53,15 @@ not read them from the principal or from token claims.
 
 Every check is a `SubjectAccessReview`:
 
-- A person is reviewed as the API server's OIDC authenticator maps the same
+- An end user is reviewed as the API server's OIDC authenticator maps the same
   token: the user ID and groups with `oidcUsernamePrefix` and
-  `oidcGroupsPrefix`, plus `system:authenticated`. If a person's user
+  `oidcGroupsPrefix`, plus `system:authenticated`. If an end user's user
   name or one of their groups starts with `system:` once prefixed, they are
   still authenticated, but every call that needs a review is refused and every
   collection read comes back empty. Their own records, such as their Sessions,
   still work. The controller stores records under the user ID without the
   prefix.
-- A machine is reviewed under the names the API server gave it.
+- A ServiceAccount is reviewed under the names the API server gave it.
 - A collection read is scoped per namespace (tenant = namespace): one review
   cluster-wide, then one per namespace of `kubernetes.watchNamespaces`, or of
   the Namespaces `namespaceSelector` selects plus `includeNamespaces`.
@@ -72,7 +72,7 @@ Every check is a `SubjectAccessReview`:
   resource in the kagent API group: actors on `substrateactors`, actor
   templates on `substrateactortemplates` and workers on `substrateworkers`
   (all `api.kagent.dev`). Actors and templates are matched by atespace, which
-  kagent names after its namespace, and workers by namespace. A person is
+  kagent names after its namespace, and workers by namespace. An end user is
   normally granted none of them.
 - A new Session needs `get` on its Agent and `create` on
   `sessions.api.kagent.dev` in the Agent's namespace. Every creator's
@@ -87,7 +87,7 @@ Every check is a `SubjectAccessReview`:
 - The session reader may `get` a Session by ID, if RBAC grants it `get` on
   `sessions.api.kagent.dev`, and do nothing else.
 - Some records have no Kubernetes object behind them: an existing Session, a
-  Checkpoint, a ScheduledRun, a Sandbox and a person's memories. These are not
+  Checkpoint, a ScheduledRun, a Sandbox and an end user's memories. These are not
   reviewed; their service only returns the caller's own rows and rows shared
   with them. `internal/authz/rules.go` lists how each resource type is checked,
   and a type missing from it is refused.
@@ -139,16 +139,16 @@ configuration, and calls the controller's API port
 directly, through a port-forward of its own:
 
 - identity headers alone are refused, and change nothing beside a token;
-- a person's token is verified against a test issuer and one of its
-  audiences, and RBAC on the person and the token's groups decides the
+- an end user's token is verified against a test issuer and one of its
+  audiences, and RBAC on the end user and the token's groups decides the
   Harness roster and whether a Session starts;
 - a ServiceAccount is admitted only with a token for the controller's audience
   and only from the allowlist;
 - the session reader may get a Session and nothing else;
 - a Session another caller created is deleted only by a caller RBAC grants a
   cluster-wide `delete` on `sessions.api.kagent.dev`: a ServiceAccount
-  granted the cluster-wide `list` alone, and another person, are refused, and
-  a person deletes their own with no grant.
+  granted the cluster-wide `list` alone, and another end user, are refused, and
+  an end user deletes their own with no grant.
 
 It creates its RBAC, ServiceAccounts, a namespace and a pod that serves the test
 issuer's keys, and removes them and restores the controller afterwards. The

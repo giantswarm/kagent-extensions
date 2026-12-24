@@ -224,7 +224,7 @@ jobs:
           EOF
           "$RUNNER_TEMP/kagent" --config "$RUNNER_TEMP/kagent-cli.yaml" install --namespace kagent
           kubectl rollout status deployment/kagent-controller -n kagent --timeout=5m
-      - name: Start an Agent people start Sessions on
+      - name: Start an Agent for the test's Sessions
         run: |
           kubectl apply -f - <<'EOF'
           apiVersion: api.kagent.dev/v1alpha3

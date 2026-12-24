@@ -42,7 +42,7 @@ func TestExtensionsConfig(t *testing.T) {
 	o, err := parse(t, issuerConfig+`
 oidc_username_prefix: 'oidc:'
 oidc_groups_prefix: 'oidc:'
-machine_callers: [agent-platform/workspace-manager, agent-platform/agent-manager]
+allowed_service_accounts: [agent-platform/workspace-manager, agent-platform/agent-manager]
 session_reader: agent-platform/klaus-gateway
 namespace_selector: agent-platform.giantswarm.io/organization
 include_namespaces: [public-agents]
@@ -60,8 +60,8 @@ token_review_cache_ttl: 5s
 	require.Equal(t, "groups", authenticator.GroupsClaim)
 	require.Equal(t, "oidc:", authenticator.UsernamePrefix)
 	require.Equal(t, "oidc:", authenticator.GroupsPrefix)
-	require.Equal(t, "kagent", authenticator.MachineAudience)
-	require.Equal(t, []string{"system:serviceaccount:agent-platform:workspace-manager", "system:serviceaccount:agent-platform:agent-manager"}, authenticator.MachineCallers)
+	require.Equal(t, "kagent", authenticator.ServiceAccountAudience)
+	require.Equal(t, []string{"system:serviceaccount:agent-platform:workspace-manager", "system:serviceaccount:agent-platform:agent-manager"}, authenticator.AllowedServiceAccounts)
 	require.Equal(t, "system:serviceaccount:agent-platform:klaus-gateway", authenticator.SessionReader)
 	require.Equal(t, 5*time.Second, authenticator.ReviewCacheTTL)
 
@@ -83,14 +83,14 @@ oidcIssuers:
     audiences: [kagent]
     jwksUrl: http://dex.dex.svc:5557/keys
 oidcUsernameClaim: email
-machineAudience: kagent
-machineCallers: [agent-platform/workspace-manager]
+serviceAccountAudience: kagent
+allowedServiceAccounts: [agent-platform/workspace-manager]
 sessionReader: agent-platform/klaus-gateway
 includeNamespaces: [public-agents]
 chartRelease: 2.0.0
 `)
 	require.NoError(t, err)
-	require.Equal(t, []string{"agent-platform/workspace-manager"}, o.GetMachineCallers())
+	require.Equal(t, []string{"agent-platform/workspace-manager"}, o.GetAllowedServiceAccounts())
 	require.Equal(t, []string{publicAgentsNamespace}, o.GetIncludeNamespaces())
 	require.Equal(t, "http://dex.dex.svc:5557/keys", o.GetOidcIssuers()[0].GetJwksUrl())
 	require.Equal(t, "agent-platform/klaus-gateway", o.GetSessionReader())
@@ -123,10 +123,10 @@ func TestExtensionsConfigRejectsInvalidInput(t *testing.T) {
 		{"unknown nested key", "oidc_issuers: [{issuer: a, audience: []}]", unknownFieldError},
 		{"duplicate key", issuerConfig + "chart_release: other", "already set"},
 		{"invalid authorization", issuerConfig + "authorization_mode: rbac", "authorization_mode"},
-		{"missing machine audience", issuerConfig + "machine_callers: [tools/runner]\nmachine_audience: ''", "need an audience"},
-		{"invalid account", issuerConfig + "machine_callers: [Bad/team]", "machine_callers"},
+		{"missing ServiceAccount audience", issuerConfig + "allowed_service_accounts: [tools/runner]\nservice_account_audience: ''", "need an audience"},
+		{"invalid account", issuerConfig + "allowed_service_accounts: [Bad/team]", "allowed_service_accounts"},
 		{"invalid reader", issuerConfig + "session_reader: /klaus-gateway", "session_reader"},
-		{"reader is a machine caller", issuerConfig + "machine_callers: [tools/reader]\nsession_reader: tools/reader", "must not also be a machine caller"},
+		{"reader is an allowed ServiceAccount", issuerConfig + "allowed_service_accounts: [tools/reader]\nsession_reader: tools/reader", "must not also be an allowed ServiceAccount"},
 		{"negative review TTL", issuerConfig + "token_review_cache_ttl: -1s", "token_review_cache_ttl"},
 		{"review TTL exceeds Go duration", issuerConfig + "token_review_cache_ttl: 9223372037s", "token_review_cache_ttl"},
 		{"invalid include namespace", issuerConfig + "include_namespaces: [Bad]", "include_namespaces"},
@@ -162,7 +162,7 @@ func TestAuthorizerConfigRefusesBadSelector(t *testing.T) {
 
 func TestBuild(t *testing.T) {
 	clientset := fake.NewClientset()
-	o, err := parse(t, issuerConfig+"machine_callers: [agent-platform/workspace-manager]")
+	o, err := parse(t, issuerConfig+"allowed_service_accounts: [agent-platform/workspace-manager]")
 	require.NoError(t, err)
 	authenticator, authorizer, err := build(o, clientset, []string{"team-a"})
 	require.NoError(t, err)
