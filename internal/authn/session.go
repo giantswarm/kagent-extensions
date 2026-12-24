@@ -1,31 +1,31 @@
 package authn
 
 import (
-	"net/http"
 	"slices"
 
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
 )
 
-// Session is a call whose bearer the authenticator verified: a person's token
-// of a configured issuer, or the ServiceAccount token of an admitted machine
-// caller. It carries the subject the call is reviewed as, decided from the
+// Session is a call whose bearer the authenticator verified: an end user's token
+// of a configured issuer, or the token of an allowed ServiceAccount.
+// It carries the subject the call is reviewed as, decided from the
 // same token, so the authorizer never maps an identity itself.
 type Session struct {
 	principal      auth.Principal
 	reviewedUser   string
 	reviewedGroups []string
-	// unreviewable is why the caller maps to no subject: a person whose user
+	// unreviewable is why the caller maps to no subject: an end user whose user
 	// or group lands in the reserved system: space.
 	unreviewable error
-	authHeader   string
 }
 
 var _ auth.Session = (*Session)(nil)
 
-// Principal is the caller as the controller keys its records on it: a
-// person's user ID and groups as the token's claims name them, unprefixed; a
-// machine's as the API server names it.
+// Principal is the caller as the controller keys its records on it: an
+// end user's user ID as the token's claim names it, unprefixed; a
+// ServiceAccount's user name as the API server names it. The ID is not encoded with
+// auth.PrincipalID, so the records a 1.x controller stored under the same
+// user ID stay the caller's.
 func (s *Session) Principal() auth.Principal { return s.principal }
 
 // ReviewedAs is the user and groups a SubjectAccessReview names for the call:
@@ -39,14 +39,17 @@ func (s *Session) ReviewedAs() (user string, groups []string, err error) {
 	return s.reviewedUser, slices.Clone(s.reviewedGroups), nil
 }
 
-// upstreamHeaders sets what a runtime reads from a turn the session starts:
-// the caller's credential, which the gateway strips where the runtime sends it
-// nowhere it is replaced, and the user the runtime keys its session on.
-func (s *Session) upstreamHeaders(r *http.Request) {
-	if s.authHeader != "" {
-		r.Header.Set("Authorization", s.authHeader)
-	}
-	if s.principal.User.ID != "" {
-		r.Header.Set("X-User-Id", s.principal.User.ID)
-	}
+// ReaderPrincipal is the session reader's principal. auth.SessionReaderSession
+// carries a Principal only, so the user name and groups the API server
+// authenticated travel in its claims, under the names of a TokenReview's
+// UserInfo.
+func ReaderPrincipal(user string, groups []string) auth.Principal {
+	return auth.Principal{ID: user, Claims: map[string]any{"username": user, "groups": slices.Clone(groups)}}
+}
+
+// ReaderSubject is the user and groups ReaderPrincipal recorded.
+func ReaderSubject(principal auth.Principal) (user string, groups []string) {
+	user, _ = principal.Claims["username"].(string)
+	groups, _ = principal.Claims["groups"].([]string)
+	return user, slices.Clone(groups)
 }

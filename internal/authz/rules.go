@@ -3,8 +3,10 @@ package authz
 import (
 	"fmt"
 
+	"github.com/kagent-dev/kagent/go/api/authorization"
 	"github.com/kagent-dev/kagent/go/api/v1alpha3"
 	"github.com/kagent-dev/kagent/go/core/pkg/auth"
+	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -27,6 +29,10 @@ type rule struct {
 	// reviewed as the same operation on it, and a collection read is scoped
 	// to the namespaces in which the caller may perform it.
 	object schema.GroupResource
+	// location is the attribute a collection read of object is scoped by:
+	// the namespace, or for Substrate inventory kept per atespace, the
+	// atespace, which kagent names after the namespace it serves.
+	location string
 	// created is reviewed as a create when the operation creates one that is
 	// not yet named, in the namespace it is created in. Every other operation
 	// is owner-scoped.
@@ -40,15 +46,23 @@ type rule struct {
 // rules are the resource types the controller's services authorize, by the
 // Resource.Type they name. A type missing here is refused on every call.
 var rules = map[string]rule{
-	"Agent":           {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "agents"}},
-	"AgentTemplate":   {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "agenttemplates"}},
-	"Harness":         {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "harnesses"}},
-	"ModelConfig":     {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "modelconfigs"}},
-	"SandboxTemplate": {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "sandboxtemplates"}},
+	"Agent":               {object: kagentResource("agents")},
+	"AgentTemplate":       {object: kagentResource("agenttemplates")},
+	"Harness":             {object: kagentResource("harnesses")},
+	"ModelConfig":         {object: kagentResource("modelconfigs")},
+	"ModelProviderConfig": {object: kagentResource("modelproviderconfigs")},
+	"SandboxTemplate":     {object: kagentResource("sandboxtemplates")},
+	"EgressPolicy":        {object: kagentResource("egresspolicies")},
 	// The tool service lists MCPServers beside RemoteMCPServers; a tool server
 	// is reviewed as the kagent-owned kind.
-	"ToolServer":     {object: schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: "remotemcpservers"}},
+	"ToolServer":     {object: kagentResource("remotemcpservers")},
 	"PromptTemplate": {object: schema.GroupResource{Group: corev1.GroupName, Resource: "configmaps"}},
+	"WorkerPool":     {object: workerPoolsResource},
+	// Substrate inventory is not made of Kubernetes objects; RBAC names each
+	// family the way it names sessions, in the kagent API group.
+	"SubstrateActor":         {object: kagentResource("substrateactors"), location: authorization.AttributeAtespace},
+	"SubstrateActorTemplate": {object: kagentResource("substrateactortemplates"), location: authorization.AttributeAtespace},
+	"SubstrateWorker":        {object: kagentResource("substrateworkers")},
 
 	// A new Session is created in its Agent's namespace; once it exists, a
 	// write on it (a turn, a checkpoint, a delete) stays with the owner or
@@ -56,17 +70,29 @@ var rules = map[string]rule{
 	sessionType: {created: sessionsResource},
 	// Every creator's Sessions span every tenant: listing them is reviewed as
 	// a cluster-wide list of the sessions resource, and deleting one the
-	// caller did not create as a cluster-wide delete. A person is normally
+	// caller did not create as a cluster-wide delete. An end user is normally
 	// granted neither.
 	"SessionAllCreators": {clusterWide: sessionsResource},
+	// The Namespace roster names every tenant, so it is read as a
+	// cluster-wide list of Namespaces.
+	"SystemNamespaces": {clusterWide: schema.GroupResource{Group: corev1.GroupName, Resource: "namespaces"}},
+	// The Substrate summary spans every atespace, so it is read as a
+	// cluster-wide list of WorkerPools; its families are scoped again after.
+	"SystemSummary": {clusterWide: workerPoolsResource},
 
+	// The services return only the caller's own rows: an end user's memories
+	// are keyed by their user ID.
 	"Checkpoint":   {},
 	"ScheduledRun": {},
 	"Sandbox":      {},
-	// Reads that name no Kubernetes object: the tool server types and the
-	// Substrate inventory.
-	"ToolServerType": {},
-	"Substrate":      {},
+	"Memory":       {},
+}
+
+// workerPoolsResource is Substrate's WorkerPool.
+var workerPoolsResource = schema.GroupResource{Group: atev1.GroupVersion.Group, Resource: "workerpools"}
+
+func kagentResource(resource string) schema.GroupResource {
+	return schema.GroupResource{Group: v1alpha3.GroupVersion.Group, Resource: resource}
 }
 
 // review is what one SubjectAccessReview asks.
@@ -116,6 +142,14 @@ const (
 	// the rule's object.
 	collectionPerNamespace
 )
+
+// scopedBy is the attribute a per-namespace collection scope is expressed in.
+func (r rule) scopedBy() string {
+	if r.location == "" {
+		return authorization.AttributeNamespace
+	}
+	return r.location
+}
 
 func (r rule) collection() collection {
 	switch {

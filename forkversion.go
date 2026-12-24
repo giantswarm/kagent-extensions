@@ -12,10 +12,6 @@ import (
 //go:embed FORK_VERSION
 var forkVersionFile string
 
-// imageTagEnv is the release of the kagent chart the controller runs under: the
-// chart's controller ConfigMap sets it to the release it was published as.
-const imageTagEnv = "IMAGE_TAG"
-
 type forkRelease struct {
 	version string
 	commit  string
@@ -32,16 +28,17 @@ func parseForkVersion(content string) (forkRelease, error) {
 // checkChartRelease refuses to run under a kagent chart of another release than
 // the fork release the binary embeds: the chart's Deployment, CRDs and
 // configuration are written for its own controller, and the controller
-// migrates the database at start. Build metadata (helm-controller's
-// +<digest>) and a leading v are ignored.
-func checkChartRelease(fork forkRelease, imageTag string, allowSkew bool) error {
-	chart := strings.TrimPrefix(imageTag, "v")
+// migrates the database at start. The chart names no release to its
+// controller, so the installation names it as chartRelease. Build metadata
+// (helm-controller's +<digest>) and a leading v are ignored.
+func checkChartRelease(fork forkRelease, release string, allowSkew bool) error {
+	chart := strings.TrimPrefix(release, "v")
 	chart, _, _ = strings.Cut(chart, "+")
 	switch {
 	case allowSkew:
 		return nil
 	case chart == "":
-		return fmt.Errorf("%s is not set, so the kagent chart's release is unknown; this binary is built on fork release %s (--allow-version-skew runs it anyway)", imageTagEnv, fork.version)
+		return fmt.Errorf("chartRelease is not set, so the kagent chart's release is unknown; this binary is built on fork release %s (--allow-version-skew runs it anyway)", fork.version)
 	case chart != fork.version:
 		return fmt.Errorf("the kagent chart is release %s but this binary is built on fork release %s: run the kagent-extensions image of release %s (--allow-version-skew runs it anyway)", chart, fork.version, chart)
 	default:

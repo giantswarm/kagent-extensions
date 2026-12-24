@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package kagent.extensions.config.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1;configv1";
+
+message ExtensionsConfig {
+  option (buf.validate.message).cel = {
+    id: "oidc_issuers.unique_issuer"
+    message: "issuer URLs must be unique"
+    expression: "this.oidc_issuers.map(issuer, issuer.issuer).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "service_account_audience.required"
+    message: "allowed ServiceAccounts and the session reader need an audience"
+    expression: "(size(this.allowed_service_accounts) == 0 && this.session_reader == '') || this.service_account_audience != ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "session_reader.separate"
+    message: "the session reader must not also be an allowed ServiceAccount"
+    expression: "this.session_reader == '' || !(this.session_reader in this.allowed_service_accounts)"
+  };
+  option (buf.validate.message).cel = {
+    id: "chart_release.required"
+    message: "chart_release is required unless allow_version_skew is set"
+    expression: "this.allow_version_skew || this.chart_release != ''"
+  };
+
+  repeated OIDCIssuer oidc_issuers = 1 [(buf.validate.field).repeated.min_items = 1];
+  optional string oidc_username_claim = 2 [(buf.validate.field).string.min_len = 1];
+  optional string oidc_groups_claim = 3;
+  string oidc_username_prefix = 4;
+  string oidc_groups_prefix = 5;
+  optional string service_account_audience = 6;
+  repeated string allowed_service_accounts = 7 [(buf.validate.field).repeated.items.cel = {
+    id: "allowed_service_accounts.service_account"
+    message: "expected a ServiceAccount as <namespace>/<name>"
+    expression: "this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253"
+  }];
+  string session_reader = 8 [(buf.validate.field).cel = {
+    id: "session_reader.service_account"
+    message: "expected a ServiceAccount as <namespace>/<name>"
+    expression: "this == '' || (this.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$') && size(this.split('/')[0]) <= 63 && size(this.split('/')[1]) <= 253)"
+  }];
+  google.protobuf.Duration token_review_cache_ttl = 9 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {
+      seconds: 9223372036
+      nanos: 854775428
+    }
+  }];
+  optional string authorization_mode = 10 [(buf.validate.field).string = {
+    in: [
+      "kubernetes",
+      "noop"
+    ]
+  }];
+  string namespace_selector = 11 [(buf.validate.field).string.pattern = "^[a-zA-Z0-9._/!=(),<> \\t\\r\\n-]*$"];
+  repeated string include_namespaces = 12 [(buf.validate.field).repeated.items.string = {
+    max_len: 63
+    pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+  }];
+  google.protobuf.Duration authorization_decision_ttl = 13 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {
+      seconds: 9223372036
+      nanos: 854775428
+    }
+  }];
+  string chart_release = 14;
+  bool allow_version_skew = 15;
+}
+
+message OIDCIssuer {
+  string issuer = 1 [(buf.validate.field).string.min_len = 1];
+  // The client IDs a token of the issuer must name one of in aud.
+  repeated string audiences = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    items: {
+      string: {min_len: 1}
+    }
+  }];
+  // Where the issuer's keys are read instead of the jwks_uri of its discovery
+  // document. An in-cluster http URL is accepted.
+  string jwks_url = 3;
+}

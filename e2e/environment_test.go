@@ -4,19 +4,20 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	apiv1alpha1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/protobuf/encoding/protojson"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -33,6 +34,8 @@ import (
 	"k8s.io/utils/ptr"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
+
+	configv1 "github.com/giantswarm/kagent-extensions/internal/config/gen/kagent/extensions/config/v1"
 )
 
 const (
@@ -41,10 +44,10 @@ const (
 	// namespaceEnv names the controller's namespace, kagent by default.
 	namespaceEnv = "KAGENT_E2E_NAMESPACE"
 	// issuerImageEnv names an image with busybox's httpd, which serves the
-	// people's key set in the cluster.
+	// end users' key set in the cluster.
 	issuerImageEnv     = "KAGENT_E2E_ISSUER_IMAGE"
 	defaultIssuerImage = "gsoci.azurecr.io/giantswarm/busybox:1.37.0"
-	// agentEnv names a ready Agent, <namespace>/<name>, that people start
+	// agentEnv names a ready Agent, <namespace>/<name>, that end users start
 	// Sessions on; the tests that need a Session skip without it.
 	agentEnv = "KAGENT_E2E_AGENT"
 
@@ -74,7 +77,7 @@ type environment struct {
 	controllerServiceAccount string
 	image                    string
 	// agent is the Agent of agentEnv, nil without it.
-	agent *apiv1alpha1.ResourceReference
+	agent *apiv1.ResourceReference
 }
 
 func newEnvironment(t *testing.T) *environment {
@@ -106,7 +109,7 @@ func newEnvironment(t *testing.T) *environment {
 }
 
 // agentOf is the Agent agentEnv names, nil when it is not set.
-func agentOf(t *testing.T) *apiv1alpha1.ResourceReference {
+func agentOf(t *testing.T) *apiv1.ResourceReference {
 	t.Helper()
 	value := os.Getenv(agentEnv)
 	if value == "" {
@@ -114,7 +117,7 @@ func agentOf(t *testing.T) *apiv1alpha1.ResourceReference {
 	}
 	namespace, name, ok := strings.Cut(value, "/")
 	require.True(t, ok && namespace != "" && name != "", "%s=%q is not <namespace>/<name>", agentEnv, value)
-	return &apiv1alpha1.ResourceReference{Namespace: namespace, Name: name}
+	return &apiv1.ResourceReference{Namespace: namespace, Name: name}
 }
 
 func issuerImage() string {
@@ -200,26 +203,40 @@ func podReady(pod *corev1.Pod) bool {
 	})
 }
 
-// runBinary runs the controller Deployment on the binary's image with values
-// added to its environment, and restores the image and the environment when
-// the test ends, waiting out both rollouts.
-func (e *environment) runBinary(t *testing.T, values map[string]string) {
+func (e *environment) runBinary(t *testing.T, settings *configv1.ExtensionsConfig) {
 	t.Helper()
-	index := slices.IndexFunc(e.controller.Spec.Template.Spec.Containers, func(container corev1.Container) bool { return container.Name == controllerName })
+	podSpec := e.controller.Spec.Template.Spec
+	index := slices.IndexFunc(podSpec.Containers, func(container corev1.Container) bool { return container.Name == controllerName })
 	require.NotEqual(t, -1, index, "the controller Deployment has no %q container", controllerName)
-	original := e.controller.Spec.Template.Spec.Containers[index]
-	env := slices.DeleteFunc(slices.Clone(original.Env), func(variable corev1.EnvVar) bool {
-		_, replaced := values[variable.Name]
-		return replaced
-	})
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		env = append(env, corev1.EnvVar{Name: name, Value: values[name]})
-	}
+	original := podSpec.Containers[index]
+	raw, err := protojson.Marshal(settings)
+	require.NoError(t, err)
+	configMaps := e.clientset.CoreV1().ConfigMaps(e.namespace)
+	configMap, err := configMaps.Create(t.Context(), &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "kagent-extensions-e2e-"},
+		Data:       map[string]string{"extensions.yaml": string(raw)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		e.rollController(t, index, original.Image, original.Env)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		require.NoError(t, configMaps.Delete(ctx, configMap.Name, metav1.DeleteOptions{}))
+	})
+	volumes := append(slices.Clone(podSpec.Volumes), corev1.Volume{
+		Name:         configMap.Name,
+		VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: configMap.Name}}},
+	})
+	replacement := *original.DeepCopy()
+	replacement.Image = e.image
+	replacement.Args = append(replacement.Args, "--log-level=debug")
+	replacement.VolumeMounts = append(replacement.VolumeMounts, corev1.VolumeMount{
+		Name: configMap.Name, MountPath: "/etc/kagent-extensions", ReadOnly: true,
+	})
+	t.Cleanup(func() {
+		e.rollController(t, index, original, podSpec.Volumes)
 		e.releaseControllerFields(t)
 	})
-	e.rollController(t, index, e.image, env)
+	e.rollController(t, index, replacement, volumes)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("controller log:\n%s", e.controllerLog())
@@ -246,7 +263,7 @@ func (e *environment) controllerLog() string {
 	return strings.Join(logs, "\n")
 }
 
-func (e *environment) rollController(t *testing.T, index int, image string, env []corev1.EnvVar) {
+func (e *environment) rollController(t *testing.T, index int, container corev1.Container, volumes []corev1.Volume) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), rolloutTimeout)
 	defer cancel()
@@ -255,8 +272,8 @@ func (e *environment) rollController(t *testing.T, index int, image string, env 
 	require.NoError(t, err)
 	current, err := deployments.Get(ctx, e.controller.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	current.Spec.Template.Spec.Containers[index].Image = image
-	current.Spec.Template.Spec.Containers[index].Env = env
+	current.Spec.Template.Spec.Containers[index] = container
+	current.Spec.Template.Spec.Volumes = volumes
 	updated, err := deployments.Update(ctx, current, metav1.UpdateOptions{FieldManager: fieldManager})
 	require.NoError(t, err)
 	if updated.Generation == current.Generation {
@@ -280,11 +297,11 @@ func (e *environment) rollController(t *testing.T, index int, image string, env 
 		}
 		return true, nil
 	})
-	require.NoError(t, err, "the controller did not roll out on %s: %s", image, e.controllerPodProblems())
+	require.NoError(t, err, "the controller did not roll out on %s: %s", container.Image, e.controllerPodProblems())
 }
 
 // releaseControllerFields drops the suite's entry from the controller
-// Deployment's managed fields once the image and environment are restored, so
+// Deployment's managed fields once the image and volumes are restored, so
 // the fields return to the release that renders them and nothing reads the
 // Deployment as patched outside its release.
 func (e *environment) releaseControllerFields(t *testing.T) {
@@ -365,4 +382,15 @@ func (e *environment) controllerConn(t *testing.T) *grpc.ClientConn {
 	require.NoError(t, err, "the controller API is not reachable")
 	require.Equal(t, healthv1.HealthCheckResponse_SERVING, response.GetStatus())
 	return conn
+}
+
+// forkRelease is the fork release the binary is built on, the first field of
+// the repository's FORK_VERSION.
+func forkRelease(t *testing.T) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("..", "FORK_VERSION"))
+	require.NoError(t, err)
+	fields := strings.Fields(string(content))
+	require.NotEmpty(t, fields, "FORK_VERSION is empty")
+	return strings.TrimPrefix(fields[0], "v")
 }
